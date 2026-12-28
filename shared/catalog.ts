@@ -1,7 +1,7 @@
 import type { CarSpecs, Manifest } from '../src/ac/pack.ts';
 
 /** Cars and tracks the server offers to everyone, managed on the admin page. */
-export type SpecChanges = Partial<Pick<CarSpecs, 'power' | 'mass' | 'topSpeed' | 'grip' | 'drive' | 'race'>>;
+export type SpecChanges = Partial<Pick<CarSpecs, 'power' | 'mass' | 'topSpeed' | 'grip' | 'drive' | 'race' | 'engine'>>;
 export interface CatalogItem {
   key: string;
   size: number;
@@ -26,7 +26,7 @@ export function effectiveManifest(i: CatalogItem): Omit<Manifest, 'files'> {
   const m = i.manifest;
   return {
     ...m, name: i.name || m.name,
-    specs: m.specs && { ...m.specs, ...i.specs },
+    specs: m.specs && { ...m.specs, ...i.specs, ...(i.specs?.engine && { engine: { ...m.specs.engine, ...i.specs.engine } }) },
     layouts: m.layouts?.map((l) => ({ ...l, name: i.layoutNames?.[l.id] || (m.layouts!.length === 1 && i.name) || l.name })),
   };
 }

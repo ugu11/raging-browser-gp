@@ -1,3 +1,5 @@
+import type { EngineSpecs } from './engine.ts';
+
 /**
  * A "pack" is one car or track with only the files the game needs, stored as a single blob:
  *   "RBGPACK1" | uint32 LE manifest length | manifest JSON | file bytes back to back
@@ -27,6 +29,8 @@ export interface CarSpecs {
   cgHeight?: number;
   /** Slicks and wings: more grip and real downforce. */
   race?: boolean;
+  /** What the mod says about its engine, for the sound. */
+  engine?: Partial<EngineSpecs>;
 }
 export interface Layout { id: string; name: string; length?: string }
 export interface Manifest {

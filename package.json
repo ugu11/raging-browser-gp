@@ -12,6 +12,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "node --env-file-if-exists=.env server/index.ts",
     "test": "vitest run",
+    "test:sound": "node test/sound.mjs",
     "test:e2e": "node test/e2e.mjs && node test/admin.mjs"
   },
   "dependencies": {

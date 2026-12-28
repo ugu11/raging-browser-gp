@@ -2,6 +2,8 @@ import type { LobbyState } from '../../shared/protocol.ts';
 import { Pack } from '../ac/pack.ts';
 import { isBuiltin } from '../builtin.ts';
 import * as library from '../library.ts';
+import * as catalog from './catalog.ts';
+import { readPack, sendFile } from './download.ts';
 import { apiBase } from './server.ts';
 
 /**
@@ -59,8 +61,17 @@ export class ContentSync {
       // Anyone holding a mod may supply it, but the person who picked it normally does.
       if (head.status === 404 && this.mine.has(key)) {
         this.uploading = true;
-        try { await this.upload(url, local.blob, signal); } finally { this.uploading = false; }
+        try {
+          const r = await sendFile(url, local.blob, this.headers(), undefined, signal);
+          if (r.status >= 300) throw new Error(r.text || `Upload failed (${r.status})`);
+        } finally { this.uploading = false; }
       }
+      this.confirmed.add(key);
+      return;
+    }
+    if (catalog.has(key)) {
+      await catalog.fetchPack(key, (f) => { job.value = f; this.report(); });
+      this.have.add(key);
       this.confirmed.add(key);
       return;
     }
@@ -71,35 +82,11 @@ export class ContentSync {
         signal.throwIfAborted();
         continue;
       }
-      if (!res.ok || !res.body) throw new Error((await res.text()) || `Download failed (${res.status})`);
-      const total = Number(res.headers.get('content-length')) || 1, chunks: Uint8Array<ArrayBuffer>[] = [];
-      let got = 0, shown = 0;
-      for (const reader = res.body.getReader(); ;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        got += value.length;
-        job.value = (got / total) * 0.98;
-        if (job.value - shown > 0.03) { shown = job.value; this.report(); }
-      }
-      const blob = new Blob(chunks);
-      if ((await library.hashBlob(blob)) !== key) throw new Error('A downloaded mod was damaged in transit');
+      const blob = await readPack(res, key, (f) => { job.value = f; this.report(); });
       await library.add(await Pack.open(blob), key, true);
       this.have.add(key);
       this.confirmed.add(key);
       return;
     }
-  }
-  private upload(url: string, blob: Blob, signal: AbortSignal) {
-    return new Promise<void>((ok, fail) => {
-      const x = new XMLHttpRequest();
-      x.open('PUT', url);
-      for (const [k, v] of Object.entries(this.headers())) x.setRequestHeader(k, v);
-      signal.addEventListener('abort', () => x.abort());
-      x.onload = () => (x.status < 300 ? ok() : fail(new Error(x.responseText || `Upload failed (${x.status})`)));
-      x.onerror = () => fail(new Error('Upload was interrupted'));
-      x.onabort = () => fail(new Error('Upload cancelled'));
-      x.send(blob);
-    });
   }
 }

@@ -3,7 +3,9 @@ import { Pack, type Manifest } from './ac/pack.ts';
 import { BUILTIN_CAR, BUILTIN_TRACK, buildBuiltinCar, buildBuiltinTrack, isBuiltin } from './builtin.ts';
 
 /** Imported mods, kept in this browser's IndexedDB and keyed by content hash. */
-export interface Entry { key: string; manifest: Manifest; size: number; borrowed: boolean; addedAt: number }
+export interface Entry { key: string; manifest: Manifest; size: number; borrowed: boolean; addedAt: number;
+  /** Offered by the server to everyone, so it may not be on this computer yet. */
+  shared?: boolean; outlines?: Record<string, string> }
 
 let db: Promise<IDBDatabase> | undefined;
 const open = () => (db ??= new Promise((ok, fail) => {

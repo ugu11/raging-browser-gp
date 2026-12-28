@@ -131,3 +131,20 @@ progress::-webkit-progress-bar { background: #3a4147; } progress::-webkit-progre
   .carbar { left: 0; padding: 12px 20px 18px; } .carname h2 { font-size: 28px; }
   .keys { display: none; }
 }
+
+body.admin { overflow: auto; background: var(--paper); }
+.admin #app { height: auto; }
+.login { width: min(360px, calc(100vw - 32px)); margin: 16vh auto 0; display: grid; gap: 22px; }
+.login h1, .desk h1 { font-size: 40px; line-height: 1; font-weight: 700; }
+.problem { color: var(--red); }
+.desk { width: min(960px, calc(100vw - 32px)); margin: 0 auto; padding: 36px 0 64px; display: grid; gap: 24px; }
+.desk header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 22px; }
+.desk header h1 { margin-right: auto; }
+.desk a { color: var(--ink); text-underline-offset: 3px; }
+.desk .mods { margin-top: 10px; }
+.desk .inline { display: grid; gap: 8px; }
+.desk .inline .link { color: #fff; justify-self: start; }
+.desk .off .modname, .desk .off .outline { opacity: .5; }
+.editor { flex: 1 0 100%; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px 16px; background: #fff; border-radius: 4px; padding: 16px 18px; }
+.editor .span { grid-column: 1 / -1; }
+.editor ::placeholder { color: #727b80; }

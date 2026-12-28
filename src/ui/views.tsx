@@ -1,13 +1,11 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { MAX_PLAYERS } from '../../shared/protocol.ts';
-import { parseAiLine } from '../ac/ailine.ts';
-import { resolveLayout } from '../ac/import.ts';
 import { isBuiltin } from '../builtin.ts';
 import { clock } from '../game/hud.ts';
 import type { Quality } from '../game/stage.ts';
-import * as library from '../library.ts';
 import type { App } from './app.ts';
+import { Outline } from './outline.tsx';
 
 type P = { app: App };
 
@@ -85,7 +83,7 @@ function Home({ app }: P) {
 function TrackRow({ app, choice, onPick }: P & { choice: App['saved']['track']; onPick?: () => void }) {
   const known = app.tracks.find((t) => t.key === choice.key);
   return <div class="trackrow">
-    <Outline key={choice.key + choice.layout} id={choice.key} layout={choice.layout} />
+    <Outline key={choice.key + choice.layout} id={choice.key} layout={choice.layout} known={known?.outlines?.[choice.layout]} />
     <div><b>{choice.name}</b><span>{known?.manifest.layouts?.find((l) => l.id === choice.layout)?.length}</span></div>
     {onPick && <button onClick={onPick}>Change</button>}
   </div>;
@@ -161,12 +159,12 @@ function Garage({ app, kind }: P & { kind: 'car' | 'track' }) {
     <ul class="mods">{list.map((e) => {
       const layouts = e.manifest.layouts ?? [];
       return <li key={e.key}>
-        {kind === 'track' && <Outline id={e.key} layout={layouts[0]?.id ?? ''} />}
-        <div class="modname"><b>{e.manifest.name}</b><span>{[e.manifest.author, e.size ? `${Math.max(1, Math.round(e.size / 1048576))} MB` : 'Included'].filter(Boolean).join(', ')}</span></div>
+        {kind === 'track' && <Outline id={e.key} layout={layouts[0]?.id ?? ''} known={e.outlines?.[layouts[0]?.id ?? '']} />}
+        <div class="modname"><b>{e.manifest.name}</b><span>{[e.manifest.author, e.shared && 'From this server', e.size ? `${Math.max(1, Math.round(e.size / 1048576))} MB` : 'Included'].filter(Boolean).join(', ')}</span></div>
         <div class="row">
           {kind === 'car' ? <button aria-pressed={app.saved.car.key === e.key} onClick={() => { app.chooseCar(e); app.open(null); }}>{app.saved.car.key === e.key ? 'Selected' : 'Select'}</button>
             : layouts.map((l) => { const on = app.saved.track.key === e.key && app.saved.track.layout === l.id; return <button key={l.id} aria-pressed={on} onClick={() => app.chooseTrack(e, l.id)}>{layouts.length > 1 ? l.name : on ? 'Selected' : 'Select'}</button>; })}
-          {!isBuiltin(e.key) && <button class="link" onClick={() => (removing === e.key ? void app.removeMod(e) : setRemoving(e.key))}>{removing === e.key ? 'Really remove?' : 'Remove'}</button>}
+          {!isBuiltin(e.key) && !e.shared && <button class="link" onClick={() => (removing === e.key ? void app.removeMod(e) : setRemoving(e.key))}>{removing === e.key ? 'Really remove?' : 'Remove'}</button>}
         </div>
       </li>;
     })}</ul>
@@ -191,27 +189,4 @@ function Modal({ app, title, note, wide, children }: P & { title: string; note?:
     <div class="sheet"><header><h2>{title}</h2><button class="link" onClick={() => app.open(null)}>Close</button></header>{note && <p class="hint">{note}</p>}
       {(app.busy || app.toast) && <p class="inline" role="status">{app.busy?.text ?? app.toast}</p>}{children}</div>
   </dialog>;
-}
-
-/** Track shape from the AI line. */
-const shapes = new Map<string, Promise<string>>();
-async function shape(id: string, layout: string): Promise<string> {
-  const pack = await library.get(id), ai = pack && (await resolveLayout(pack, layout)).ai;
-  if (!ai) return '';
-  const { x, z } = parseAiLine(ai), step = Math.max(1, Math.floor(x.length / 160));
-  const minX = Math.min(...x), maxX = Math.max(...x), minZ = Math.min(...z), maxZ = Math.max(...z), k = 52 / Math.max(maxX - minX, maxZ - minZ, 1);
-  let d = '';
-  for (let i = 0; i < x.length; i += step) d += `${d ? 'L' : 'M'}${(32 - (x[i]! - (minX + maxX) / 2) * k).toFixed(1)} ${(32 - (z[i]! - (minZ + maxZ) / 2) * k).toFixed(1)}`;
-  return `${d}Z`;
-}
-function Outline({ id, layout }: { id: string; layout: string }) {
-  const [d, setD] = useState('');
-  useEffect(() => {
-    const key = `${id}|${layout}`;
-    let live = true, p = shapes.get(key);
-    if (!p) shapes.set(key, (p = shape(id, layout).catch(() => '')));
-    void p.then((v) => { if (!v) shapes.delete(key); if (live) setD(v); });
-    return () => { live = false; };
-  }, [id, layout]);
-  return <svg class="outline" viewBox="0 0 64 64" aria-hidden="true">{d && <path d={d} />}</svg>;
 }

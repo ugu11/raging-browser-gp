@@ -7,6 +7,7 @@ import { BUILTIN_CAR, BUILTIN_TRACK } from '../builtin.ts';
 import { RaceSession, type Driver } from '../game/session.ts';
 import { Stage, type Quality } from '../game/stage.ts';
 import * as library from '../library.ts';
+import * as catalog from '../net/catalog.ts';
 import { NetClient } from '../net/client.ts';
 import { ContentSync } from '../net/content.ts';
 import { Showroom } from './showroom.ts';
@@ -60,6 +61,9 @@ export class App {
   async start() {
     await library.dropOldBorrowed();
     await this.refresh();
+    const known = () => this.cars.some((c) => c.key === this.saved.car.key) && this.tracks.some((c) => c.key === this.saved.track.key);
+    const loaded = this.loadCatalog();
+    if (!known()) await loaded;
     if (!this.cars.some((c) => c.key === this.saved.car.key)) this.saved.car = DEFAULTS.car;
     if (!this.tracks.some((c) => c.key === this.saved.track.key)) this.saved.track = DEFAULTS.track;
     this.changed();
@@ -73,8 +77,28 @@ export class App {
     this.toastTimer = window.setTimeout(() => { this.toast = ''; this.changed(); }, 6000);
     this.changed();
   }
-  open(d: Dialog) { this.dialog = d; this.session?.setPaused(d !== null); this.changed(); }
-  private async refresh() { [this.cars, this.tracks] = await Promise.all([library.list('car'), library.list('track')]); }
+  open(d: Dialog) { if (d === 'cars' || d === 'tracks') void this.loadCatalog(); this.dialog = d; this.session?.setPaused(d !== null); this.changed(); }
+  private async refresh() {
+    const all = async (kind: 'car' | 'track') => {
+      const [first, ...own] = await library.list(kind), shared = catalog.entries(kind).sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
+      return [first!, ...shared, ...own.filter((e) => !catalog.has(e.key))];
+    };
+    [this.cars, this.tracks] = await Promise.all([all('car'), all('track')]);
+    // The admin may have renamed what was picked last time.
+    const car = this.cars.find((c) => c.key === this.saved.car.key), track = this.tracks.find((t) => t.key === this.saved.track.key);
+    if (car) this.saved.car = { ...this.saved.car, name: car.manifest.name };
+    if (track) this.saved.track = { ...this.saved.track, name: track.manifest.layouts?.find((l) => l.id === this.saved.track.layout)?.name ?? track.manifest.name };
+  }
+  private async loadCatalog(timeout?: number) { await catalog.load(timeout); await this.refresh(); this.changed(); }
+  /** From this computer, or from the server's catalogue the first time. */
+  private async pack(key: string, name: string) {
+    const local = await library.get(key);
+    if (local || !catalog.has(key)) return local;
+    const text = `Downloading ${name}`, base = this.loadingRace ? this.busy?.f ?? 0 : 0;
+    try {
+      return await catalog.fetchPack(key, (f) => { this.busy = { text: `${text} ${Math.round(f * 100)}%`, f: Math.max(base, f) }; this.changed(); });
+    } finally { if (!this.loadingRace && this.busy?.text.startsWith(text)) { this.busy = null; this.changed(); } }
+  }
 
   private frame(t: number) {
     const dt = Math.min(0.25, (t - this.lastFrame) / 1000);
@@ -112,11 +136,13 @@ export class App {
   }
 
   // Mods ----------------------------------------------------------------------------------------
+  /** Includes the figures, so a car the admin has just retuned is loaded again. */
+  private modelId(car: CarChoice) { return `${car.key}|${car.skin ?? ''}|${JSON.stringify(catalog.specs(car.key) ?? '')}`; }
   private model(car: CarChoice): Promise<CarModel> {
-    const id = `${car.key}|${car.skin ?? ''}`;
+    const id = this.modelId(car);
     let m = this.models.get(id);
     if (!m) {
-      m = library.get(car.key).then((p) => { if (!p) throw new Error(`${car.name} is not on this computer`); return loadCar(p, car.skin, this.stage.gpu, this.stage.limits); });
+      m = this.pack(car.key, car.name).then((p) => { if (!p) throw new Error(`${car.name} is not on this computer`); return loadCar(p, car.skin, this.stage.gpu, this.stage.limits, catalog.specs(car.key)); });
       this.models.set(id, m);
       m.catch(() => this.models.delete(id));
     }
@@ -132,7 +158,7 @@ export class App {
       const m = await this.model(car);
       if (request !== this.carRequest) return;
       this.showroom.setCar(m);
-      this.dropModels(new Set([`${car.key}|${car.skin ?? ''}`]));
+      this.dropModels(new Set([this.modelId(car)]));
     } catch (e) { if (request === this.carRequest) this.say(`Could not show that car: ${(e as Error).message}`); }
   }
 
@@ -191,7 +217,7 @@ export class App {
     const id = `${choice.key}|${choice.layout}`;
     if (this.track?.id !== id) {
       this.dropTrack();
-      const pack = await library.get(choice.key);
+      const pack = await this.pack(choice.key, choice.name);
       if (!pack) throw new Error('The track is not on this computer');
       this.track = { id, value: await loadTrack(pack, choice.layout, this.stage.gpu, this.stage.limits, (t, f) => step(t, f * 0.8)) };
     }
@@ -226,7 +252,8 @@ export class App {
       return false;
     } finally { this.loadingRace = false; this.busy = null; this.changed(); }
   }
-  practice() {
+  async practice() {
+    await this.loadCatalog(2000);
     const { car, track, volume } = this.saved;
     return this.enter(({ track: t, drivers }) => new RaceSession(this.stage, t, drivers, 0, null, volume, () => this.open('menu')), [{ slot: 0, name: 'You', car, me: true }], track);
   }
@@ -297,7 +324,10 @@ export class App {
   setLobby(change: Partial<LobbyState['settings']>) { if (this.lobby) this.net?.send({ t: 'settings', settings: { ...this.lobby.settings, ...change } }); }
 
   private async startOnline(net: NetClient) {
-    const s = this.lobby!, id = net.id;
+    // Everyone should race with the figures the server has now.
+    await this.loadCatalog(4000);
+    const s = this.lobby, id = net.id;
+    if (net !== this.net || s?.phase !== 'race') return;
     const racers = s.players.filter((p) => p.racing).map((p) => ({ slot: p.slot, name: p.name, car: p.car, me: p.id === id }));
     if (!racers.some((r) => r.me)) return;
     const ok = await this.enter(({ track, drivers }) => new RaceSession(this.stage, track, drivers, s.settings.laps, {

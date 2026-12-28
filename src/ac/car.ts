@@ -33,7 +33,7 @@ interface Part { geometry: THREE.BufferGeometry; material: THREE.Material }
 
 export const DEFAULT_SPECS: CarSpecs = { mass: 1200, power: 300e3, topSpeed: 75, drive: 'RWD', gears: 6, maxRpm: 7500 };
 
-export async function loadCar(pack: Pack, skin: string | undefined, gpu: GpuSupport, limits: TextureLimits): Promise<CarModel> {
+export async function loadCar(pack: Pack, skin: string | undefined, gpu: GpuSupport, limits: TextureLimits, tuned?: CarSpecs): Promise<CarModel> {
   const path = mainCarModel(pack.manifest.files.map(([p, size]) => ({ path: p, size })), pack.manifest.id)?.path;
   if (!path) throw new Error('Car pack has no model');
   const kn5 = parseKn5((await pack.read(path))!);
@@ -86,7 +86,7 @@ export async function loadCar(pack: Pack, skin: string | undefined, gpu: GpuSupp
   // Cars without named wheel nodes still drive; assume wheels near the corners.
   const guess = (i: number) => new THREE.Vector3((i % 2 ? -1 : 1) * size.x * 0.42, body.min.y + 0.33, i < 2 ? body.max.z - size.z * 0.2 : body.min.z + size.z * 0.2);
   const wheels = wheelAt.map((w, i) => w ?? guess(i));
-  const specs = pack.manifest.specs ?? DEFAULT_SPECS;
+  const specs = tuned ?? pack.manifest.specs ?? DEFAULT_SPECS;
   const radius = [0, 1].map((axle) => {
     if (specs.wheelRadius) return specs.wheelRadius[axle]!;
     const box = boxOf([...parts[1 + axle * 2]!, ...parts[2 + axle * 2]!]);

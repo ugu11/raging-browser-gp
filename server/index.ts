@@ -1,22 +1,29 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import { createGzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
+import { Catalog } from './catalog.ts';
 import { ContentStore } from './content.ts';
 import { LobbyManager } from './lobby.ts';
 
 const env = process.env, MB = 1048576;
 const root = resolve(import.meta.dirname, '../dist');
 const lobbies = new LobbyManager();
-const content = new ContentStore(resolve(env.DATA_DIR ?? join(import.meta.dirname, '../data')), lobbies, {
+const data = resolve(env.DATA_DIR ?? join(import.meta.dirname, '../data'));
+const catalog = new Catalog(join(data, 'catalog'), env.ADMIN_PASSWORD ?? '', { file: Number(env.MAX_MOD_MB ?? 1024) * MB, total: Number(env.MAX_CATALOG_MB ?? 20480) * MB });
+await catalog.open();
+const content = new ContentStore(join(data, 'shared'), lobbies, {
   file: Number(env.MAX_MOD_MB ?? 1024) * MB, total: Number(env.MAX_STORE_MB ?? 20480) * MB, ttl: Number(env.MOD_TTL_MINUTES ?? 60) * 60_000,
-});
+}, (key) => catalog.pathOf(key));
 await content.open();
 
 /** Sites other than this server that may use it, e.g. the Vercel address the game is served from. */
 const origins = new Set((env.ALLOWED_ORIGINS ?? '').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean));
+
+/** Only believes the proxy header when told there is a proxy; otherwise anyone could forge it. */
+const addressOf = (req: IncomingMessage) => (env.TRUST_PROXY && String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)?.trim()) || req.socket.remoteAddress || '';
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml' };
 
@@ -25,18 +32,20 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const api = /^\/api\/content\/([^/]+)$/.exec(url.pathname);
     const origin = req.headers.origin;
-    if (api && origin && origins.has(origin)) {
+    if (url.pathname.startsWith('/api/') && origin && origins.has(origin)) {
       res.setHeader('access-control-allow-origin', origin);
       res.setHeader('vary', 'Origin');
       if (req.method === 'OPTIONS') {
-        return void res.writeHead(204, { 'access-control-allow-methods': 'GET, HEAD, PUT', 'access-control-allow-headers': 'x-lobby, x-token, content-type', 'access-control-max-age': '86400' }).end();
+        return void res.writeHead(204, { 'access-control-allow-methods': 'GET, HEAD, PUT, POST, PATCH, DELETE', 'access-control-allow-headers': 'x-lobby, x-token, content-type, authorization', 'access-control-max-age': '86400' }).end();
       }
     }
     if (api) return await content.handle(req, res, api[1]!);
+    if (/^\/api\/(catalog|admin)(\/|$)/.test(url.pathname)) return await catalog.handle(req, res, url.pathname, addressOf(req));
     if (url.pathname === '/api/health') return void res.end('ok');
     if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405).end();
     let path = resolve(join(root, decodeURIComponent(url.pathname)));
     if (path === root) path = join(root, 'index.html');
+    if (path === join(root, 'admin')) path = join(root, 'admin.html');
     const info = path.startsWith(root + sep) ? await stat(path).catch(() => null) : null;
     if (!info?.isFile()) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');
     const ext = extname(path), hashed = path.includes(`${sep}assets${sep}`);
@@ -58,8 +67,7 @@ const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024, pe
 const alive = new WeakSet<object>();
 wss.on('connection', (ws, req) => {
   req.socket.setNoDelay(true);
-  // Only believe the proxy header when told there is a proxy; otherwise anyone could forge it.
-  const ip = (env.TRUST_PROXY && String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)?.trim()) || req.socket.remoteAddress || '';
+  const ip = addressOf(req);
   const session = lobbies.connect({ send: (d) => { if (ws.readyState === ws.OPEN) ws.send(d); }, close: () => ws.close(), buffered: () => ws.bufferedAmount }, ip);
   let budget = 300;
   const refill = setInterval(() => { budget = 300; }, 2000);
@@ -75,4 +83,7 @@ wss.on('connection', (ws, req) => {
 setInterval(() => { for (const ws of wss.clients) { if (!alive.has(ws)) { ws.terminate(); continue; } alive.delete(ws); ws.ping(); } }, 10_000);
 
 const port = Number(env.PORT ?? 8080);
-server.listen(port, () => console.log(`Raging Browser GP on http://localhost:${port}`));
+server.listen(port, () => {
+  console.log(`Raging Browser GP on http://localhost:${port}`);
+  console.log(catalog.enabled ? 'Admin page at /admin' : 'Admin page off: set ADMIN_PASSWORD (8 characters or more) to use it');
+});

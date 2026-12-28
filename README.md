@@ -20,7 +20,7 @@ Friends on your network can open `http://<your-ip>:8080`. To play over the inter
 
 Vercel can serve the game itself, but not the lobbies: they need one server that stays on, keeps rooms in memory and stores mods. Run that part on any host that keeps a Node process alive.
 
-1. Deploy this repository to the Node host as a **single instance**. Build with `npm install && npm run build`, start with `npm start`. Set `ALLOWED_ORIGINS=https://<your-game>.vercel.app` and `TRUST_PROXY=1`.
+1. Deploy this repository to the Node host as a **single instance**. Build with `npm install && npm run build`, start with `npm start`. Set `ALLOWED_ORIGINS=https://<your-game>.vercel.app`, `TRUST_PROXY=1` and, for the admin page, `ADMIN_PASSWORD`.
 2. Import the same repository in Vercel and set `VITE_SERVER_URL=https://<your-node-host>` before building. `vercel.json` covers the rest.
 
 If you do not need Vercel, step 1 alone is enough: that server also serves the game.
@@ -46,6 +46,20 @@ Open **Change car** or **Change** (track) and drop in a `.zip`, `.7z`, `.rar`, a
 
 Mods are stored in your browser. When you use one in a lobby it is sent to the server so the other drivers can fetch it. Only members of that lobby can download it, and it is deleted about an hour after the last lobby stops using it. Only share mods whose authors allow it.
 
+### For everyone, from the admin page
+
+Set `ADMIN_PASSWORD` (8 characters or more) on the server and open `/admin`. Cars and tracks added there appear for every player, marked **From this server**, and are downloaded the first time someone uses them. You can also:
+
+- rename cars, tracks and layouts
+- change a car's power, weight, top speed, tyre grip, driven wheels and road or race type
+- hide something without losing it, or delete it
+
+The files and changes live in `DATA_DIR/catalog`, so `DATA_DIR` must be on a disk that survives restarts and deployments. Many hosts wipe the disk unless you attach a persistent one. Use HTTPS, or the password travels in the clear. Everything visible there can be downloaded by anyone who can open the game, so only add mods whose authors allow it.
+
+```sh
+ADMIN_PASSWORD='something long' npm start
+```
+
 What is read from a mod:
 
 | | |
@@ -63,9 +77,11 @@ Environment variables for the server:
 | Variable | Default | |
 | --- | --- | --- |
 | `PORT` | 8080 | |
-| `DATA_DIR` | `./data` | Temporary mod storage |
+| `ADMIN_PASSWORD` | none | Turns on `/admin`. At least 8 characters |
+| `DATA_DIR` | `./data` | Admin catalogue and temporary mod storage |
 | `MAX_MOD_MB` | 1024 | Largest single mod |
-| `MAX_STORE_MB` | 20480 | Total mod storage |
+| `MAX_STORE_MB` | 20480 | Total for mods shared in lobbies |
+| `MAX_CATALOG_MB` | 20480 | Total for mods added on the admin page |
 | `MOD_TTL_MINUTES` | 60 | How long unused mods are kept |
 | `ALLOWED_ORIGINS` | none | Comma-separated addresses the game is served from, when not this server |
 | `TRUST_PROXY` | off | Set to `1` behind a reverse proxy so join throttling sees real addresses |
@@ -74,6 +90,7 @@ Environment variables for the server:
 
 - `src/ac`: Assetto Corsa file formats, mod import, and turning models into merged geometry plus a collision tree
 - `src/game`: car physics (fixed 120 Hz), lap tracking, cameras, HUD, sound, rendering with automatic resolution scaling
+- `src/admin.tsx`, `server/catalog.ts`: the admin page and the cars and tracks it manages
 - `src/net`, `server`, `shared`: lobbies, 30 Hz car state relay, mod transfer
 - `src/builtin.ts`: generates the starter car and track as real KN5 mods
 
@@ -84,5 +101,5 @@ Each browser simulates its own car and reports its own laps, so races are built 
 ```sh
 npm test                          # formats, physics, laps, lobby server
 node test/bench.ts                # handling figures for three reference cars
-npm run build && npm run test:e2e # two browsers run a whole race (needs Chrome)
+npm run build && npm run test:e2e # a whole race in two browsers, and the admin page (needs Chrome)
 ```

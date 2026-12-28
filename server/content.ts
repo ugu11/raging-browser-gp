@@ -1,13 +1,10 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdir, readdir, rm, stat, utimes } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { LobbyManager } from './lobby.ts';
-
-const HASH = /^[0-9a-f]{64}$/;
+import { HASH, receiveFile } from './receive.ts';
 
 /**
  * Temporary mod storage so lobby members can fetch each other's cars and the host's track.
@@ -19,7 +16,10 @@ export class ContentStore {
   private lobbies: LobbyManager;
   private limits: { file: number; total: number; ttl: number };
   private used = 0;
-  constructor(dir: string, lobbies: LobbyManager, limits: { file: number; total: number; ttl: number }) {
+  /** Finds packs that are in the public catalogue, which need no upload. */
+  private shared: (key: string) => string | null;
+  constructor(dir: string, lobbies: LobbyManager, limits: { file: number; total: number; ttl: number }, shared: (key: string) => string | null = () => null) {
+    this.shared = shared;
     this.dir = dir; this.lobbies = lobbies; this.limits = limits;
   }
   async open() {
@@ -45,14 +45,14 @@ export class ContentStore {
     const lobby = this.lobbies.lobbies.get(String(req.headers['x-lobby'] ?? '')), member = lobby?.memberByToken(String(req.headers['x-token'] ?? ''));
     if (!HASH.test(hash)) return end(400, 'Bad content id');
     if (!lobby || !member) return end(403, 'Join the lobby first');
-    const path = join(this.dir, hash), existing = await stat(path).catch(() => null);
+    const fromCatalog = this.shared(hash), path = fromCatalog ?? join(this.dir, hash), existing = await stat(path).catch(() => null);
     if (req.method === 'PUT') {
-      if (existing) { await utimes(path, new Date(), new Date()); req.resume(); return end(200); }
+      if (existing) { if (!fromCatalog) await utimes(path, new Date(), new Date()); req.resume(); return end(200); }
       return this.receive(req, end, path, hash);
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return end(405);
     if (!existing) return end(404, 'Not uploaded yet');
-    await utimes(path, new Date(), new Date());
+    if (!fromCatalog) await utimes(path, new Date(), new Date());
     if (req.method === 'GET' && !lobby.contentKeys().has(hash)) return end(403, 'Not in use by this lobby');
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': existing.size, 'cache-control': 'no-store' });
     if (req.method === 'HEAD') return void res.end();
@@ -65,24 +65,11 @@ export class ContentStore {
     if (declared > file) return end(413, `Mods are limited to ${Math.round(file / 1048576)} MB on this server`);
     if (this.used + declared > total) return end(507, 'The server has no room for more mods right now');
     this.used += declared;
-    const part = `${path}.${randomBytes(4).toString('hex')}.part`, sha = createHash('sha256');
-    let size = 0;
-    const check = new Transform({
-      transform(chunk: Buffer, _e, next) {
-        size += chunk.length;
-        if (size > declared) return next(new Error('too long'));
-        sha.update(chunk);
-        next(null, chunk);
-      },
-    });
     try {
-      await pipeline(req, check, createWriteStream(part));
-      if (sha.digest('hex') !== hash) throw new Error('checksum mismatch');
-      await rename(part, path);
+      await receiveFile(req, path, hash, declared);
       end(201);
     } catch (e) {
       this.used -= declared;
-      await rm(part, { force: true });
       if (!req.destroyed || req.complete) end(400, `Upload failed: ${(e as Error).message}`);
     }
   }

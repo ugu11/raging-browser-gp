@@ -1,0 +1,123 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import type { CarSpecs } from '../src/ac/pack.ts';
+import { CARS, flat, launch, slideOf, spawn, until } from './bench.ts';
+
+const DEG = 180 / Math.PI;
+const { hatch, gt, formula } = CARS as { hatch: CarSpecs; gt: CarSpecs; formula: CarSpecs };
+const sprint = (s: CarSpecs) => { const c = spawn(s); return until(c, { throttle: 1 }, () => c.forwardSpeed > 27.78); };
+const stop = (s: CarSpecs, v = 27.78) => { const c = spawn(s); launch(c, v); const z = c.position.z; until(c, { brake: 1 }, () => c.forwardSpeed < 0.3, 12); return c.position.z - z; };
+
+describe('cars feel different', () => {
+  it('accelerates, stops and tops out like its class', () => {
+    expect(sprint(hatch)).toBeGreaterThan(6);
+    expect(sprint(gt)).toBeLessThan(4.5);
+    expect(sprint(formula)).toBeLessThan(sprint(gt) - 0.5);
+    expect(stop(hatch)).toBeGreaterThan(stop(gt) + 1);
+    expect(stop(gt)).toBeGreaterThan(stop(formula) + 4);
+    for (const s of [hatch, gt, formula]) {
+      const c = spawn(s);
+      until(c, { throttle: 1 }, () => false, 60);
+      expect(c.forwardSpeed / s.topSpeed).toBeCloseTo(1, 1);
+    }
+  });
+  it('gives race cars downforce', () => {
+    const c = spawn(formula);
+    launch(c, 20);
+    const slow = c.loads.reduce((a, b) => a + b);
+    launch(c, 75);
+    expect(c.loads.reduce((a, b) => a + b)).toBeGreaterThan(slow * 2);
+  });
+  it('uses the gearing and power curve from the mod', () => {
+    const c = spawn({ ...gt, gears: 4, ratios: [12, 7, 5, 3.4], powerCurve: [[0, 0], [4000, 0.9], [6000, 1], [7800, 0.8]] });
+    until(c, { throttle: 1 }, () => c.gear === 2);
+    expect(c.forwardSpeed).toBeCloseTo((7800 / 60) * 2 * Math.PI * 0.33 / 12 * 0.97, 0);
+    const peaky = sprint({ ...gt, powerCurve: [[0, 0], [5000, 0.2], [7000, 1], [7800, 1]] }), torquey = sprint({ ...gt, powerCurve: [[0, 0], [2000, 0.8], [5000, 1], [7800, 1]] });
+    expect(peaky).toBeGreaterThan(torquey);
+  });
+});
+
+describe('weight and grip', () => {
+  it('moves weight forward under braking, back under power and outward in turns', () => {
+    const c = spawn(gt), front = () => (c.loads[0]! + c.loads[1]!) / c.loads.reduce((a, b) => a + b);
+    launch(c, 40);
+    const rest = front();
+    until(c, { brake: 1 }, () => false, 0.6);
+    expect(front()).toBeGreaterThan(rest + 0.12);
+    const d = spawn(gt);
+    until(d, { throttle: 1 }, () => false, 0.8);
+    expect((d.loads[0]! + d.loads[1]!) / d.loads.reduce((a, b) => a + b)).toBeLessThan(rest - 0.08);
+    launch(c, 25);
+    until(c, { steer: 1 }, () => false, 0.8);
+    expect(c.loads[1]!).toBeGreaterThan(c.loads[0]! * 1.4); // turning left loads the right side
+  });
+  it('spins the wheels when flooring a powerful car from rest, not a hatchback', () => {
+    const spin = (s: CarSpecs) => { const c = spawn(s); let m = 0; until(c, { throttle: 1 }, () => false, 1, () => { m = Math.max(m, c.wheelspin); }); return m; };
+    expect(spin(formula)).toBeGreaterThan(0.3);
+    expect(spin(formula)).toBeGreaterThan(spin(hatch) * 2);
+  });
+  it('brakes much worse on grass', () => {
+    const on = (g: Parameters<typeof flat>[0]) => { const c = spawn(gt, flat(g)); launch(c, 25); const z = c.position.z; until(c, { brake: 1 }, () => c.forwardSpeed < 0.3, 12); return c.position.z - z; };
+    expect(on({ kind: 'grass', grip: 0.6, drag: 0 })).toBeGreaterThan(on({ kind: 'road', grip: 1, drag: 0 }) * 1.5);
+  });
+});
+
+describe('forgiving on a keyboard', () => {
+  const layouts = [hatch, gt, formula, { ...gt, drive: 'AWD' as const }, { ...gt, frontWeight: 0.4 }, { ...formula, race: false, power: 700e3 }];
+  it.each([22, 35, 50, 65])('does not spin with full steering at %d m/s, whatever the pedals do', (v) => {
+    for (const s of layouts) for (const pedals of [{}, { throttle: 1 }, { brake: 1 }]) {
+      const c = spawn(s);
+      launch(c, v);
+      let worst = 0;
+      until(c, { steer: 1, ...pedals }, () => c.velocity.length() < 5, 3, () => { worst = Math.max(worst, Math.abs(slideOf(c))); });
+      expect(worst * DEG, `${s.drive} ${s.power} ${JSON.stringify(pedals)}`).toBeLessThan(26);
+    }
+  });
+  it('pulls away cleanly while the player taps left and right', () => {
+    const c = spawn(gt);
+    for (let i = 0; i < 12; i++) until(c, { throttle: 1, steer: i % 2 ? 1 : -1 }, () => false, 0.2);
+    expect(c.forwardSpeed).toBeGreaterThan(14);
+  });
+  it('sensitivity changes how fast the wheel turns, not how far', () => {
+    const at = (v: number, seconds: number) => { const c = spawn(gt); c.steerSpeed = v; launch(c, 20); until(c, { steer: 1 }, () => false, seconds); return c.steer; };
+    expect(at(0.4, 0.15)).toBeLessThan(at(1, 0.15) * 0.5);
+    expect(at(1.8, 0.15)).toBeGreaterThan(at(1, 0.15) * 1.5);
+    for (const v of [0.4, 1, 1.8]) expect(at(v, 1.2)).toBe(1);
+  });
+  it.each([0.4, 1, 1.8])('survives slaloming at full lock with sensitivity %d', (sensitivity) => {
+    for (const s of layouts) {
+      const c = spawn(s);
+      c.steerSpeed = sensitivity;
+      launch(c, 45);
+      for (let i = 0; i < 8; i++) until(c, { steer: i % 2 ? 1 : -1, throttle: 1 }, () => false, 0.7, () => expect(Math.abs(slideOf(c)) * DEG).toBeLessThan(40));
+      until(c, { throttle: 0.5 }, () => false, 3); // the 950 hp car without wings needs most of this
+      expect(Math.abs(slideOf(c)) * DEG).toBeLessThan(3);
+    }
+  });
+  it('gathers up a 35 degree slide when the driver lets go', () => {
+    for (const s of layouts) {
+      const c = spawn(s);
+      launch(c, 30);
+      c.velocity.applyAxisAngle(new THREE.Vector3(0, 1, 0), 35 / DEG);
+      until(c, {}, () => false, 1.6);
+      expect(Math.abs(slideOf(c)) * DEG).toBeLessThan(4);
+      expect(c.velocity.length()).toBeGreaterThan(8);
+    }
+  });
+  it('turns the car around with the handbrake', () => {
+    const c = spawn(gt);
+    launch(c, 18);
+    until(c, { steer: 1, handbrake: true }, () => false, 1.2);
+    expect(Math.abs(slideOf(c)) * DEG).toBeGreaterThan(20);
+  });
+  it('stays finite under random input', () => {
+    let seed = 3;
+    const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (const s of layouts) {
+      const c = spawn(s);
+      for (let i = 0; i < 150; i++) until(c, { throttle: r() > 0.4 ? 1 : 0, brake: r() > 0.8 ? 1 : 0, steer: Math.round(r() * 2 - 1), handbrake: r() > 0.9 }, () => false, 0.2);
+      expect(Number.isFinite(c.position.length() + c.velocity.length() + c.yawRate + c.rpm)).toBe(true);
+      expect(Math.abs(c.position.y)).toBeLessThan(0.3);
+    }
+  });
+});

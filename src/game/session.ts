@@ -80,6 +80,7 @@ export class RaceSession {
     else this.hud.note('Waiting for the other drivers');
   }
   setPaused(on: boolean) { this.input.enabled = !on; }
+  setSensitivity(v: number) { this.car.steerSpeed = v; }
   setVolume(v: number) { this.sound.setVolume(v); }
   receive(slot: number, s: CarState) { this.remotes.get(slot)?.push(s); }
   dropDriver(slot: number) { const r = this.remotes.get(slot); if (r) { r.view.dispose(); this.remotes.delete(slot); } }
@@ -177,9 +178,9 @@ export class RaceSession {
     if (car.impact > 1.5) { sound.hit(car.impact); this.rig.bump(car.impact); }
     car.impact = 0;
     across.set(1, 0, 0).applyQuaternion(this.rot);
-    for (const i of [2, 3]) {
+    for (const i of [0, 1, 2, 3]) {
       contact.copy(car.shape.contacts[i]!).applyQuaternion(this.rot).add(this.pos);
-      this.skids.mark(i, car.sliding > 0.35 && !loose && car.gaps[i]! < 0.08 && Math.abs(speed) > 3, contact, across);
+      this.skids.mark(i, car.slips[i]! > 0.4 && !loose && car.gaps[i]! < 0.08 && Math.abs(speed) > 1, contact, across);
     }
     const cam = this.stage.camera;
     cam.getWorldDirection(noseOf);

@@ -32,7 +32,7 @@ export class CarView {
       w.children[0]!.rotation.x = this.spin / r;
       w.position.y = r - (gaps ? THREE.MathUtils.clamp(gaps[i]!, -0.06, 0.08) : 0);
     });
-    if (accel) body.rotation.set(THREE.MathUtils.clamp(-accel.long * 0.0022, -0.03, 0.03), 0, THREE.MathUtils.clamp(accel.lat * 0.0032, -0.045, 0.045));
+    if (accel) body.rotation.set(THREE.MathUtils.clamp(-accel.long * 0.0024, -0.035, 0.035), 0, THREE.MathUtils.clamp(accel.lat * 0.0036, -0.055, 0.055));
   }
   fadeTag(distance: number) { if (this.tag) this.tag.visible = distance > 6 && distance < 160; }
   dispose() { this.root.removeFromParent(); this.tag?.material.map?.dispose(); this.tag?.material.dispose(); }

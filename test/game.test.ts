@@ -19,6 +19,7 @@ const onGrid = (slot = 0) => {
   c.place(s.position, s.heading);
   return c;
 };
+const body = (c: CarPhysics) => ({ position: c.position, rotation: c.rotation, velocity: c.velocity, shape: c.shape, mass: c.specs.mass });
 const run = (c: CarPhysics, input: Controls, seconds: number) => { for (let i = 0; i < seconds / STEP; i++) c.step(input); };
 
 describe('car handling', () => {
@@ -72,7 +73,7 @@ describe('car handling', () => {
   it('separates overlapping cars', () => {
     const a = onGrid(0), b = onGrid(0);
     b.position.addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(b.rotation), 1);
-    for (let i = 0; i < 60; i++) { a.step(idle); b.step(idle); collideCars(a, b); collideCars(b, a); }
+    for (let i = 0; i < 60; i++) { a.step(idle); b.step(idle); collideCars(a, { ...body(b) }); collideCars(b, { ...body(a) }); }
     expect(a.position.distanceTo(b.position)).toBeGreaterThan(car.shape.halfWidth * 2 - 0.1);
   });
 });

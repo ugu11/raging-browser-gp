@@ -13,12 +13,13 @@ export class RemoteCar {
   readonly rotation = new THREE.Quaternion();
   readonly velocity = new THREE.Vector3();
   /** Where the car probably is right now, for collisions. */
-  readonly ahead = { position: new THREE.Vector3(), rotation: this.rotation, velocity: this.velocity, shape: null as unknown as CarModel['shape'] };
+  readonly ahead = { position: new THREE.Vector3(), rotation: this.rotation, velocity: this.velocity, shape: null as unknown as CarModel['shape'], mass: 1200 };
   state: CarState | null = null;
   private buffer: CarState[] = [];
   constructor(model: CarModel, label: string, spawn: { position: THREE.Vector3; heading: number }) {
     this.view = new CarView(model, label);
     this.ahead.shape = model.shape;
+    this.ahead.mass = model.specs.mass;
     this.position.copy(spawn.position);
     this.ahead.position.copy(spawn.position);
     this.rotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), spawn.heading);

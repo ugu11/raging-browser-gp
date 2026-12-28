@@ -111,7 +111,7 @@ async function buildCar(id: string, list: SourceFile[]): Promise<Pack> {
 }
 
 async function carSpecs(files: Files, ui: Record<string, any>): Promise<CarSpecs> {
-  const [car, engine, drivetrain, tyres] = await Promise.all(['car', 'engine', 'drivetrain', 'tyres'].map((n) => files.ini(`data/${n}.ini`))) as [Ini, Ini, Ini, Ini];
+  const [car, engine, drivetrain, tyres, suspension] = await Promise.all(['car', 'engine', 'drivetrain', 'tyres', 'suspensions'].map((n) => files.ini(`data/${n}.ini`))) as [Ini, Ini, Ini, Ini, Ini];
   const s = ui.specs ?? {};
   const clamp = (v: number | undefined, lo: number, hi: number, d: number) => (v && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
   const mass = clamp(num(car.BASIC?.TOTALMASS) ?? num(s.weight), 300, 8000, 1300);
@@ -131,12 +131,26 @@ async function carSpecs(files: Files, ui: Record<string, any>): Promise<CarSpecs
     gears: Math.round(clamp(num(drivetrain.GEARS?.COUNT), 1, 10, 6)),
     maxRpm: clamp(num(engine.ENGINE_DATA?.LIMITER) ?? curveMax, 3000, 20000, 7500),
   };
+  const points = curve.map((p) => (Array.isArray(p) ? [num(p[0]) ?? NaN, num(p[1]) ?? NaN] : [NaN, NaN]) as [number, number])
+    .filter(([r, w]) => r >= 0 && w >= 0).sort((a, b) => a[0] - b[0]);
+  const peak = Math.max(0, ...points.map((p) => p[1]));
+  if (points.length >= 4 && peak > 0) specs.powerCurve = points.map(([r, w]) => [r, w / peak]);
+  const final = num(drivetrain.GEARS?.FINAL), ratios = Array.from({ length: specs.gears }, (_, i) => (num(drivetrain.GEARS?.[`GEAR_${i + 1}`]) ?? 0) * (final ?? 0));
+  if (ratios.every((r, i) => r > 0.5 && r < 60 && (!i || r < ratios[i - 1]!))) specs.ratios = ratios;
+  const mu = num(tyres.FRONT?.DY_REF) ?? num(tyres.FRONT?.DY0);
+  if (mu) specs.grip = Math.min(1.8, Math.max(0.9, mu));
+  const fw = num(suspension.BASIC?.CG_LOCATION);
+  if (fw) specs.frontWeight = Math.min(0.68, Math.max(0.32, fw));
+  if (/\b(race|racing|gt[1-4]|gte|formula|f1|lmp\w*|prototype|dtm|single.?seater)\b/.test(`${tags} ${String(ui.class ?? '').toLowerCase()}`)) specs.race = true;
   const eye = vec(car.GRAPHICS?.DRIVEREYES);
   const offset = vec(car.BASIC?.GRAPHICS_OFFSET);
   // DRIVEREYES is relative to the centre of gravity; subtracting the offset puts it in model space.
   if (eye.length === 3 && eye[1]) specs.eye = [eye[0]! - (offset[0] ?? 0), eye[1]! - (offset[1] ?? 0), eye[2]! - (offset[2] ?? 0)];
   const rf = num(tyres.FRONT?.RADIUS), rr = num(tyres.REAR?.RADIUS);
   if (rf && rr) specs.wheelRadius = [rf, rr];
+  // BASEY is the wheel centre's height relative to the centre of gravity.
+  const baseY = num(suspension.FRONT?.BASEY);
+  if (rf && baseY !== undefined && baseY < 0.2 && baseY > -0.6) specs.cgHeight = Math.min(0.8, Math.max(0.2, rf - baseY));
   return specs;
 }
 

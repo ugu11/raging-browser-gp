@@ -27,7 +27,9 @@ Friends on your network can open `http://<your-ip>:8080`. To play over the inter
 | B | Look back |
 | Esc | Menu |
 
-Steering lock follows what the tyres can use at your speed, gears are automatic, and slides are partly caught for you. Gamepads work too.
+Steering lock follows what the tyres can use at your speed, gears are automatic, and slides are partly caught for you. Gamepads work too. If the car feels too nervous or too slow to turn, change **Steering sensitivity** in Settings or in the Esc menu.
+
+Cars drive differently from each other. Weight shifts as you brake, accelerate and turn: brake in a straight line, lift to tighten the line, and go easy on the throttle out of slow corners in a powerful rear-driven car. Race cars gain grip with speed.
 
 ## Adding mods
 
@@ -41,7 +43,7 @@ What is read from a mod:
 | --- | --- |
 | Models | KN5 versions 4 to 6, with DDS, PNG and JPG textures |
 | Tracks | Layouts (`models_*.ini`), surfaces, grid slots, timing gates, the AI line for laps and the minimap |
-| Cars | Liveries, wheels, power, weight and top speed from `ui_car.json`; more from an unpacked `data` folder |
+| Cars | Liveries, wheels, and power curve, weight, top speed and class from `ui_car.json`. From an unpacked `data` folder also gear ratios, drive layout, tyre grip, weight balance and centre of gravity |
 
 Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_car.json` are used instead), FMOD sound (engine sound is synthesised), animations, and Custom Shaders Patch extras. Normal maps are ignored to keep things fast.
 
@@ -71,5 +73,6 @@ Each browser simulates its own car and reports its own laps, so races are built 
 
 ```sh
 npm test                          # formats, physics, laps, lobby server
+node test/bench.ts                # handling figures for three reference cars
 npm run build && npm run test:e2e # two browsers run a whole race (needs Chrome)
 ```

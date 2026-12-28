@@ -15,6 +15,18 @@ export interface CarSpecs {
   /** Driver eye position in car space, when the mod exposes it. */
   eye?: [number, number, number];
   wheelRadius?: [number, number];
+  /** [rpm, share of peak power], rising rpm */
+  powerCurve?: [number, number][];
+  /** Overall ratio per gear, final drive included. */
+  ratios?: number[];
+  /** Tyre friction coefficient. */
+  grip?: number;
+  /** Share of the weight on the front axle. */
+  frontWeight?: number;
+  /** Centre of gravity above the ground, metres. */
+  cgHeight?: number;
+  /** Slicks and wings: more grip and real downforce. */
+  race?: boolean;
 }
 export interface Layout { id: string; name: string; length?: string }
 export interface Manifest {

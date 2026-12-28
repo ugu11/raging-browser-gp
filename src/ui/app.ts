@@ -11,10 +11,10 @@ import { NetClient } from '../net/client.ts';
 import { ContentSync } from '../net/content.ts';
 import { Showroom } from './showroom.ts';
 
-interface Saved { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number }
+interface Saved { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number }
 const DEFAULTS: Saved = {
   name: '', car: { key: BUILTIN_CAR, name: 'Starter GT', skin: 'Signal' }, track: { key: BUILTIN_TRACK, layout: '', name: 'Starter Raceway' },
-  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7,
+  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1,
 };
 const STORE = 'rbgp';
 const load = (): Saved => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) ?? '{}') }; } catch { return DEFAULTS; } };
@@ -86,6 +86,7 @@ export class App {
   // Preferences ---------------------------------------------------------------------------------
   setName(name: string) { this.saved.name = name.slice(0, 20); this.save(); this.changed(); }
   setVolume(v: number) { this.saved.volume = v; this.session?.setVolume(v); this.save(); this.changed(); }
+  setSensitivity(v: number) { this.saved.sensitivity = v; this.session?.setSensitivity(v); this.save(); this.changed(); }
   setQuality(q: Quality) {
     this.saved.quality = q;
     this.stage.setQuality(q);
@@ -216,6 +217,7 @@ export class App {
       const ready = await this.prepare(drivers, choice);
       this.showroom.show(false);
       this.session = make(ready);
+      this.session.setSensitivity(this.saved.sensitivity);
       this.stage.renderer.compile(this.stage.scene, this.stage.camera);
       return true;
     } catch (e) {

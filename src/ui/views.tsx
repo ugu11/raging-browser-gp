@@ -175,6 +175,9 @@ function Garage({ app, kind }: P & { kind: 'car' | 'track' }) {
 
 function Settings({ app }: P) {
   return <div class="settings">
+    <label class="field"><span>Steering sensitivity <b>{Math.round(app.saved.sensitivity * 100)}%</b></span>
+      <input type="range" min={0.4} max={1.8} step={0.1} value={app.saved.sensitivity} onInput={(e) => app.setSensitivity(Number(e.currentTarget.value))} /></label>
+    <p class="hint">Lower turns the wheel more gently when you press a key. Higher reacts faster.</p>
     <label class="field">Graphics<select value={app.saved.quality} onChange={(e) => app.setQuality(e.currentTarget.value as Quality)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
     <label class="field">Volume<input type="range" min={0} max={1} step={0.05} value={app.saved.volume} onInput={(e) => app.setVolume(Number(e.currentTarget.value))} /></label>
     <p class="hint">Resolution adjusts by itself to keep the frame rate up.</p>

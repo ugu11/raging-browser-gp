@@ -78,13 +78,15 @@ describe('mod import', () => {
       'content/cars/my_car/my_car.kn5': kn5, 'content/cars/my_car/collider.kn5': kn5, 'content/cars/my_car/my_car_lod_b.kn5': kn5, 'content/cars/my_car/sfx/my_car.bank': new Uint8Array(1000),
       'content/cars/my_car/skins/red/paint.dds': new Uint8Array(200),
       'content/cars/my_car/data/car.ini': enc('[BASIC]\nTOTALMASS=990\nGRAPHICS_OFFSET=0,-0.4,0\n[GRAPHICS]\nDRIVEREYES=0.3,0.6,-0.1'),
-      'content/cars/my_car/data/drivetrain.ini': enc('[TRACTION]\nTYPE=FWD\n[GEARS]\nCOUNT=5'),
-      'content/cars/my_car/ui/ui_car.json': enc('{"name":"My Car","specs":{"bhp":"200bhp","weight":"1100kg","topspeed":"230km/h"},"powerCurve":[["0","0"],["7200","200"]]}'),
+      'content/cars/my_car/data/drivetrain.ini': enc('[TRACTION]\nTYPE=FWD\n[GEARS]\nCOUNT=5\nGEAR_1=3.5\nGEAR_2=2.1\nGEAR_3=1.5\nGEAR_4=1.1\nGEAR_5=0.9\nFINAL=4'),
+      'content/cars/my_car/data/tyres.ini': enc('[FRONT]\nRADIUS=0.3\nDY_REF=1.3\n[REAR]\nRADIUS=0.31'),
+      'content/cars/my_car/data/suspensions.ini': enc('[BASIC]\nCG_LOCATION=0.6\n[FRONT]\nBASEY=-0.2'),
+      'content/cars/my_car/ui/ui_car.json': enc('{"name":"My Car","specs":{"bhp":"200bhp","weight":"1100kg","topspeed":"230km/h"},"tags":["race"],"powerCurve":[["0","0"],["3000","100"],["6000","200"],["7200","180"]]}'),
     });
     const r = await importMods(await openArchive(f), f.name, () => {});
     expect(r.problems).toEqual([]);
     const m = r.packs[0]!.manifest;
-    expect(m).toMatchObject({ kind: 'car', id: 'my_car', name: 'My Car', skins: ['red'], specs: { mass: 990, drive: 'FWD', gears: 5, maxRpm: 7200 } });
+    expect(m).toMatchObject({ kind: 'car', id: 'my_car', name: 'My Car', skins: ['red'], specs: { mass: 990, drive: 'FWD', gears: 5, maxRpm: 7200, ratios: [14, 8.4, 6, 4.4, 3.6], grip: 1.3, frontWeight: 0.6, cgHeight: 0.5, race: true, powerCurve: [[0, 0], [3000, 0.5], [6000, 1], [7200, 0.9]] } });
     expect(m.specs!.power).toBeCloseTo(149140);
     expect(m.specs!.topSpeed).toBeCloseTo(63.9, 1);
     expect(m.specs!.eye![1]).toBeCloseTo(1);

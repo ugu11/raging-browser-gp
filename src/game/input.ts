@@ -1,5 +1,6 @@
 import { connected, readAll, type Action, type Reading, type Wheel } from './devices.ts';
 import type { Controls } from './physics.ts';
+import type { TouchControls } from './touch.ts';
 
 const KEYS = {
   throttle: ['ArrowUp', 'KeyW'], brake: ['ArrowDown', 'KeyS'], left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], handbrake: ['Space'],
@@ -7,13 +8,14 @@ const KEYS = {
 const ACTIONS: Record<string, Action> = { KeyR: 'reset', KeyC: 'camera', KeyL: 'line', Escape: 'menu' };
 const DRIVING = new Set([...Object.values(KEYS).flat(), 'KeyB', ...Object.keys(ACTIONS)]);
 
-/** Keyboard (by key position, so WASD works on any layout), gamepads and wheels, all at once. */
+/** Keyboard (by key position, so WASD works on any layout), gamepads, wheels and the screen, all at once. */
 export class Input {
   enabled = false;
   lookBack = false;
   wheel: Wheel | null = null;
   /** Part of the wheel's travel that gives full steering. */
   range = 1;
+  touch: TouchControls | null = null;
   private down = new Set<string>();
   private held: Reading[] = [];
   /** Buttons that were already down; null before the first look. */
@@ -29,17 +31,22 @@ export class Input {
       if ((e.target as HTMLElement).closest?.('input, select, dialog')) return;
       e.preventDefault();
       this.down.add(e.code);
+      this.touch?.using(false);
       const a = ACTIONS[e.code];
       if (a && !e.repeat) this.onAction(a);
     }, { signal });
     addEventListener('keyup', (e) => this.down.delete(e.code), { signal });
     addEventListener('blur', () => this.down.clear(), { signal });
   }
+  /** For whatever is not a key: does it if the driver is driving. */
+  act(a: Action) { if (this.enabled) this.onAction(a); }
   /** Looks at the controllers. Call once a frame, also while paused, so that the menu button can close the menu. */
   poll() {
     this.held = readAll(connected(), this.wheel, this.range);
+    if (this.held.some((r) => Math.max(r.throttle, r.brake) > 0.2)) this.touch?.using(false);
     const now = new Set(this.held.flatMap((r) => [...r.pressed])), before = this.pressed ?? now;
     this.pressed = now;
+    if (this.touch?.visible) this.held.push(this.touch.read());
     this.lookBack = this.enabled && (this.down.has('KeyB') || this.held.some((r) => r.look));
     for (const a of now) if (!before.has(a) && (this.enabled || a === 'menu')) this.onAction(a);
   }

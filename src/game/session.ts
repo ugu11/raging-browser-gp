@@ -15,6 +15,7 @@ import { RemoteCar, RESET_GRACE } from './remote.ts';
 import { SkidMarks } from './skid.ts';
 import { placeSound, Sound } from './audio.ts';
 import type { Stage } from './stage.ts';
+import { TouchControls, type TouchMode } from './touch.ts';
 import { TrackLimits } from './limits.ts';
 import { LapTracker } from './tracker.ts';
 import { CarView } from './view.ts';
@@ -60,6 +61,7 @@ export class RaceSession {
   private me: Driver;
   private link: OnlineLink | null;
   private input: Input;
+  private touch: TouchControls;
   private view: CarView;
   private rig = new CameraRig();
   private remotes = new Map<number, RemoteCar & { name: string; pace: Pace; delay: number }>();
@@ -124,10 +126,12 @@ export class RaceSession {
       else if (this.started && !this.tracker.finished) this.reset();
     });
     this.input.enabled = true;
-    if (!link) { this.started = true; this.hud.note('Drive with the arrow keys, WASD or a controller', 5); }
+    this.touch = this.input.touch = new TouchControls(this.hud.el, (a) => this.input.act(a));
+    if (!link) { this.started = true; this.hud.note(!this.touch.visible ? 'Drive with the arrow keys, WASD or a controller' : innerHeight > innerWidth ? 'Turn your phone sideways for more room' : 'Steer with the joystick', 5); }
     else this.hud.note('Waiting for the other drivers');
   }
-  setPaused(on: boolean) { this.input.enabled = !on; }
+  setPaused(on: boolean) { this.input.enabled = !on; if (on) this.touch.release(); }
+  setTouch(mode: TouchMode, joystick: 'left' | 'right') { this.touch.configure(mode, joystick); }
   setWheel(wheel: Wheel | null, range: number) { this.input.wheel = wheel; this.input.range = range; }
   setSensitivity(v: number) { this.car.steerSpeed = v; }
   setRacingLine(on: boolean) {
@@ -292,6 +296,7 @@ export class RaceSession {
 
   dispose() {
     this.input.dispose();
+    this.touch.dispose();
     this.sound.dispose();
     this.view.dispose();
     this.skids.dispose();

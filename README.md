@@ -62,6 +62,10 @@ Steering lock follows what the tyres can use at your speed, gears are automatic,
 
 Browsers cannot send force feedback to a wheel. Set a centring spring in the wheel's own software, or it will feel loose. Gears stay automatic, so paddles and shifters can only be used as buttons.
 
+### On a phone or tablet
+
+Touch screens get a joystick for steering and buttons for throttle, brake and handbrake, with reset, camera and menu at the top. Hold the phone sideways. In Settings, **On-screen layout** puts the joystick on the right and the pedals on the left, and **On-screen controls** switches them on everywhere or off. In automatic they make way when you use a keyboard or controller.
+
 ### How cars behave
 
 Cars drive differently from each other. Weight shifts as you brake, accelerate and turn: brake in a straight line, lift to tighten the line, and go easy on the throttle out of slow corners in a powerful rear-driven car.

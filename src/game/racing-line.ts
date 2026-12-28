@@ -9,7 +9,7 @@ export interface Path { x: Float32Array; y: Float32Array; z: Float32Array; at: F
 
 const STEP = 3, MARGIN = 1.4;
 /** Of its full grip, how much the line asks of a car in corners, and of its brakes. Leaves some for whoever is on keys. */
-const CORNERING = 0.8, BRAKING = 0.66;
+const CORNERING = 0.76, BRAKING = 0.66;
 /** And how much of that where the ground is loose: cars take longer to turn in there and run wide. */
 const LOOSE = 0.75;
 

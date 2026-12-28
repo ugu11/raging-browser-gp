@@ -1,7 +1,7 @@
 import { Reader } from './reader.ts';
 
 /** The racing line AC's AI follows. We use it for lap progress, respawns and the minimap. */
-export interface AiLine { x: Float32Array; y: Float32Array; z: Float32Array; left: Float32Array; right: Float32Array }
+export interface AiLine { x: Float32Array; y: Float32Array; z: Float32Array; left: Float32Array; right: Float32Array; /** left and right come from the file, not from a guess */ edges?: boolean }
 
 export function parseAiLine(buf: ArrayBuffer): AiLine {
   const r = new Reader(buf);
@@ -19,11 +19,14 @@ export function parseAiLine(buf: ArrayBuffer): AiLine {
   if (r.pos + 4 <= buf.byteLength) {
     const extra = r.i32();
     if (extra === n && r.pos + n * 72 <= buf.byteLength) {
+      let given = 0;
       for (let i = 0; i < n; i++) {
         const l = r.view.getFloat32(r.pos + i * 72 + 20, true), t = r.view.getFloat32(r.pos + i * 72 + 24, true);
         if (l > 0.5 && l < 60) line.left[i] = l;
         if (t > 0.5 && t < 60) line.right[i] = t;
+        if (l > 0.5 && t > 0.5) given++;
       }
+      line.edges = given > n * 0.95;
     }
   }
   return line;

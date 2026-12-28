@@ -1,26 +1,42 @@
 import * as THREE from 'three';
 import type { Gate, Spawn, Track } from '../ac/track.ts';
 
+/** Coming back onto the track this many metres further along than the car drove is refused. */
+export const SHORTCUT = 40;
+
 /** Counts laps and ranks progress, from the AI line when the track has one, otherwise from its timing gates. */
 export class LapTracker {
   laps = 0;
   /** Laps travelled as a fraction; starts slightly negative on the grid. */
   progress = 0;
   lapTimes: number[] = [];
+  /** Whether each lap counts, and whether the current one still does. */
+  lapsValid: boolean[] = [];
+  lapValid = true;
   lapStart = 0;
   finished = false;
   wrongWay = false;
   /** Too far from the course for progress to count. */
   lost = false;
+  /** Took a shortcut: nothing counts until the car is back where it left the track. */
+  cut = false;
+  /** Metres along the line. */
+  s = 0;
   readonly totalLaps: number;
   private track: Track;
-  private s = 0;
   private travel = 0;
   private last = new THREE.Vector3();
   private lastTime = 0;
   private nextGate = 0;
   private sinceGate = 0;
   private safe: Spawn;
+  /** Where on the line the car was last on the track, and how far it has driven since. */
+  private left = { s: 0, travel: 0 };
+  private driven = 0;
+  private away = false;
+  /** Direction each gate was first crossed in, and crossings to make up for after reversing over the only one. */
+  private ways: number[] = [];
+  private owed = 0;
 
   /** `totalLaps` 0 means unlimited practice. */
   constructor(track: Track, spawn: Spawn, totalLaps: number) {
@@ -34,14 +50,23 @@ export class LapTracker {
       this.travel = this.s - (line.closed ? track.startS : 0);
       if (line.closed) this.travel -= Math.round(this.travel / line.length) * line.length;
       this.progress = this.travel / line.length;
+      this.left = { s: this.s, travel: this.travel };
     }
   }
   start(time: number) { this.lapStart = this.lastTime = time; }
+  invalidate() { this.lapValid = false; }
+  /** Fastest lap that counts. */
+  get best() {
+    const t = this.lapTimes.filter((_, i) => this.lapsValid[i]);
+    return t.length ? Math.min(...t) : undefined;
+  }
+  /** Metres won along the line, beyond those driven, since the car left the track. */
+  get gain() { return this.away ? this.travel - this.left.travel - this.driven : 0; }
 
   /** Returns the lap time when a lap was just completed. */
-  update(pos: THREE.Vector3, heading: number, speed: number, onRoad: boolean, time: number): number | null {
+  update(pos: THREE.Vector3, heading: number, speed: number, onTrack: boolean, time: number): number | null {
     let lap: number | null = null;
-    if (!this.finished) lap = this.track.spline ? this.followLine(pos, heading, speed, time) : this.followGates(pos, heading, onRoad, time);
+    if (!this.finished) lap = this.track.spline ? this.followLine(pos, heading, speed, onTrack, time) : this.followGates(pos, heading, onTrack, time);
     this.last.copy(pos);
     this.lastTime = time;
     return lap;
@@ -50,15 +75,27 @@ export class LapTracker {
   private complete(time: number) {
     const lap = time - this.lapStart;
     this.lapTimes.push(lap);
+    this.lapsValid.push(this.lapValid);
+    this.lapValid = true;
     this.lapStart = time;
     this.laps++;
     if (this.totalLaps && this.laps >= this.totalLaps) this.finished = true;
     return lap;
   }
 
-  private followLine(pos: THREE.Vector3, heading: number, speed: number, time: number) {
-    const line = this.track.spline!, at = line.locate(pos.x, pos.y, pos.z, this.s);
+  private followLine(pos: THREE.Vector3, heading: number, speed: number, onTrack: boolean, time: number) {
+    const line = this.track.spline!;
+    if (this.cut) {
+      const p = line.sample(this.left.s);
+      if (!onTrack || Math.hypot(pos.x - p.x, pos.y - p.y, pos.z - p.z) > 15) return null;
+      this.rejoin();
+    }
+    const at = line.locate(pos.x, pos.y, pos.z, this.s);
     this.lost = at.distance > 70;
+    // Also covers tracks whose surfaces say nothing: a road is never this far from its line.
+    const near = onTrack && at.distance < 20;
+    if (!near && !this.away) { this.away = true; this.driven = 0; }
+    this.driven += pos.distanceTo(this.last);
     if (this.lost) return null;
     this.wrongWay = speed > 6 && Math.cos(heading - line.sample(at.s).heading) < -0.4;
     let delta = at.s - this.s;
@@ -66,6 +103,11 @@ export class LapTracker {
     this.s = at.s;
     const before = this.travel;
     this.travel += delta;
+    if (this.gain > SHORTCUT) {
+      if (near) { this.cut = true; this.progress = this.left.travel / line.length; }
+      return null;
+    }
+    if (near) { this.away = false; this.left = { s: this.s, travel: this.travel }; }
     this.progress = this.travel / line.length;
     const goal = line.closed ? (this.laps + 1) * line.length : line.length - 3;
     if (this.travel < goal) return null;
@@ -73,14 +115,17 @@ export class LapTracker {
     return this.complete(this.lastTime + (time - this.lastTime) * Math.min(1, Math.max(0, part)));
   }
 
-  private followGates(pos: THREE.Vector3, heading: number, onRoad: boolean, time: number) {
+  private followGates(pos: THREE.Vector3, heading: number, onTrack: boolean, time: number) {
     const { gates } = this.track, step = pos.distanceTo(this.last);
     this.sinceGate += step;
-    if (onRoad && this.sinceGate % 60 < step) this.safe = { position: pos.clone(), heading };
+    if (onTrack && this.sinceGate % 60 < step) this.safe = { position: pos.clone(), heading };
     const n = gates.length, started = this.nextGate > 0 || this.progress > 0;
     this.progress = started ? Math.max(this.progress, this.laps + ((this.nextGate + n - 1) % n) / n + Math.min(0.99, this.sinceGate / 5000) / n) : 0;
+    const way = crosses(gates[this.nextGate]!, this.last, pos);
+    if (!way) return null;
+    if (way !== (this.ways[this.nextGate] ??= way)) { if (n === 1) this.owed++; return null; }
+    if (this.owed) { this.owed--; return null; }
     if (n === 1 && started && this.sinceGate < 300) return null;
-    if (!crosses(gates[this.nextGate]!, this.last, pos)) return null;
     const closing = this.nextGate === 0 && started;
     this.nextGate = (this.nextGate + 1) % n;
     this.sinceGate = 0;
@@ -88,16 +133,30 @@ export class LapTracker {
     return this.complete(time);
   }
 
+  private rejoin() {
+    this.s = this.left.s;
+    this.travel = this.left.travel;
+    this.cut = this.away = this.lost = false;
+  }
+  /** Where to put the car back: the last place it was on the track, so that a reset never wins ground. */
   respawn(): Spawn {
     const line = this.track.spline;
-    if (!line) return this.safe;
-    const p = line.sample(this.s);
-    return { position: new THREE.Vector3(p.x, p.y, p.z), heading: p.heading };
+    let at = this.safe;
+    if (line) {
+      this.rejoin();
+      this.progress = this.travel / line.length;
+      const p = line.sample(this.s);
+      at = { position: new THREE.Vector3(p.x, p.y, p.z), heading: p.heading };
+    }
+    this.last.copy(at.position);
+    return at;
   }
 }
 
+/** 0 if the step from a to b does not cross the gate, otherwise which way it does. */
 function crosses(g: Gate, a: THREE.Vector3, b: THREE.Vector3) {
-  if (Math.abs((g.left.y + g.right.y) / 2 - b.y) > 12) return false;
+  if (Math.abs((g.left.y + g.right.y) / 2 - b.y) > 12) return 0;
   const side = (p: THREE.Vector3, q: THREE.Vector3, r: THREE.Vector3) => (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x);
-  return side(g.left, g.right, a) * side(g.left, g.right, b) <= 0 && side(a, b, g.left) * side(a, b, g.right) < 0;
+  const before = side(g.left, g.right, a), after = side(g.left, g.right, b);
+  return before * after <= 0 && side(a, b, g.left) * side(a, b, g.right) < 0 ? Math.sign(after - before) : 0;
 }

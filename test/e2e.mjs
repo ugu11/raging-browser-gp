@@ -61,6 +61,11 @@ try {
   await b.getByText('Imported Ring').waitFor();
   await button(a, 'Fewer laps').click();
   await button(a, 'Fewer laps').click();
+  const limits = (on) => b.waitForFunction((v) => app.lobby.settings.limits === v, on);
+  await a.getByRole('switch', { name: 'Track limits' }).click();
+  await limits(false);
+  await a.getByRole('switch', { name: 'Track limits' }).click();
+  await limits(true);
   await button(b, 'Ready').click();
   console.log('second player joined with the password and received both mods');
   await a.screenshot({ path: `${out}/lobby.png` });
@@ -84,16 +89,24 @@ try {
   console.log('reconnected mid-race');
 
   // Move both cars along the line instead of waiting out a slow software-rendered lap.
-  await Promise.all([a, b].map((p) => p.evaluate(() => {
+  // The first one also runs wide onto the grass until it has used up its warnings and got a penalty.
+  await Promise.all([a, b].map((p, i) => p.evaluate((wide) => {
     const s = app.session, line = s.track.spline, step = s.car.step.bind(s.car);
-    let at = line.locate(...s.car.position.toArray()).s;
-    s.car.step = (c) => { step(c); at += 0.8; const q = line.sample(at); s.car.position.set(q.x, q.y + 0.1, q.z); };
-  })));
+    let at = line.locate(...s.car.position.toArray()).s, n = 0;
+    s.car.step = (c) => { step(c); at += 0.8; const q = line.sample(at), side = wide && !s.limits.penalty && ++n % 240 > 120 ? 11 : 0; s.car.position.set(q.x + Math.cos(q.heading) * side, q.y + (side ? 0 : 0.1), q.z - Math.sin(q.heading) * side); s.car.rotation.setFromAxisAngle({ x: 0, y: 1, z: 0 }, q.heading); };
+  }, i === 0)));
+  await a.getByText('Track limits 1/3').waitFor();
+  await a.screenshot({ path: `${out}/limits.png` });
+  await a.getByText('Track limits. 5 second penalty').waitFor();
+  await a.screenshot({ path: `${out}/penalty.png` });
+  console.log('track limits: warnings, then a penalty');
   await Promise.all([a, b].map((p) => p.getByRole('heading', { name: /Results/ }).waitFor()));
   await a.waitForTimeout(500);
   await a.screenshot({ path: `${out}/results.png` });
   assert.equal(await a.locator('.results li').count(), 2);
   assert.equal(await a.getByText('Not finished').count(), 0);
+  assert.equal(await a.getByText('Includes +5 s penalty').count(), 1);
+  assert.equal(await a.getByText('No valid lap').count(), 1);
   await button(a, 'Back to lobby').click();
   await b.getByText('Lobby code').waitFor();
   console.log('results shown, back in the lobby');

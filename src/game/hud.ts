@@ -1,4 +1,5 @@
 import type { Spline } from '../ac/spline.ts';
+import { WARNINGS } from './limits.ts';
 
 export const clock = (s: number | null | undefined) => {
   if (s == null || !Number.isFinite(s)) return '–:––.–––';
@@ -20,7 +21,7 @@ export class Hud {
     this.el.className = 'hud';
     this.el.innerHTML = `
       <ol class="board" data-id="board"></ol>
-      <div class="timing"><div><span data-id="lapLabel">Lap</span><b data-id="lap"></b></div><div><span>Current</span><b data-id="now"></b></div><div><span>Last</span><b data-id="last"></b></div><div><span>Best</span><b data-id="best"></b></div></div>
+      <div class="timing"><div><span data-id="lapLabel">Lap</span><b data-id="lap"></b></div><div><span data-id="nowLabel"></span><b data-id="now"></b></div><div><span data-id="lastLabel"></span><b data-id="last"></b></div><div><span>Best</span><b data-id="best"></b></div><div data-id="limitsRow" hidden><span>Track limits</span><b data-id="limits"></b></div><div data-id="penaltyRow" hidden><span>Penalty</span><b data-id="penalty"></b></div></div>
       <div class="lights" data-id="lights" hidden><i></i><i></i><i></i><i></i><i></i></div>
       <p class="note" data-id="note" role="status"></p>
       <canvas class="map" data-id="map"></canvas>
@@ -78,13 +79,19 @@ export class Hud {
     this.$.revs!.style.transform = `scaleX(${f.toFixed(3)})`;
     this.$.revs!.classList.toggle('red', f > 0.92);
   }
-  slow(now: number, d: { lap: number; total: number; current: number | null; last?: number; best?: number; standings: Standing[]; online: boolean; net: string }) {
+  slow(now: number, d: { lap: number; total: number; current: number | null; last?: number; best?: number; valid: boolean; lastValid: boolean; warnings: number; penalty: number; standings: Standing[]; online: boolean; net: string }) {
     if (now - this.last < 80) return;
     this.last = now;
     this.set('lap', d.total ? `${Math.min(d.lap, d.total)} / ${d.total}` : String(d.lap));
     this.set('now', clock(d.current).slice(0, -2));
     this.set('last', clock(d.last));
     this.set('best', clock(d.best));
+    this.set('nowLabel', d.valid ? 'Current' : 'Current, invalid');
+    this.set('lastLabel', d.lastValid ? 'Last' : 'Last, invalid');
+    this.$.limitsRow!.hidden = !d.warnings;
+    this.$.penaltyRow!.hidden = !d.penalty;
+    this.set('limits', `${d.warnings} / ${WARNINGS}`);
+    this.set('penalty', `+${d.penalty} s`);
     this.set('net', d.net);
     const order = [...d.standings].sort((a, b) => b.progress - a.progress);
     const key = d.online ? order.map((s) => `${s.name}|${s.me}|${s.done}|${s.offline}`).join() : '';

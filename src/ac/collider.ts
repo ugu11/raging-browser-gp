@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
-export interface Surface { kind: 'road' | 'kerb' | 'grass' | 'sand'; grip: number; drag: number }
+export interface Surface { kind: 'road' | 'kerb' | 'grass' | 'sand'; grip: number; drag: number; /** counts as track; when absent, road and kerb do */ valid?: boolean }
 export interface GroundHit { distance: number; point: THREE.Vector3; normal: THREE.Vector3; surface: Surface }
 
 const ray = new THREE.Ray();

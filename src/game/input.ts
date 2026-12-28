@@ -3,7 +3,8 @@ import type { Controls } from './physics.ts';
 const KEYS = {
   throttle: ['ArrowUp', 'KeyW'], brake: ['ArrowDown', 'KeyS'], left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], handbrake: ['Space'],
 };
-const ACTIONS: Record<string, 'reset' | 'camera' | 'menu'> = { KeyR: 'reset', KeyC: 'camera', Escape: 'menu' };
+type Action = 'reset' | 'camera' | 'line' | 'menu';
+const ACTIONS: Record<string, Action> = { KeyR: 'reset', KeyC: 'camera', KeyL: 'line', Escape: 'menu' };
 const DRIVING = new Set([...Object.values(KEYS).flat(), 'KeyB', ...Object.keys(ACTIONS)]);
 
 /** Keyboard first (by key position, so WASD works on any layout), with a gamepad if one is in use. */
@@ -11,9 +12,9 @@ export class Input {
   enabled = false;
   lookBack = false;
   private down = new Set<string>();
-  private onAction: (a: 'reset' | 'camera' | 'menu') => void;
+  private onAction: (a: Action) => void;
   private abort = new AbortController();
-  constructor(onAction: (a: 'reset' | 'camera' | 'menu') => void) {
+  constructor(onAction: (a: Action) => void) {
     this.onAction = onAction;
     const { signal } = this.abort;
     addEventListener('keydown', (e) => {

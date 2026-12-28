@@ -39,12 +39,19 @@ If you do not need Vercel, step 1 alone is enough: that server also serves the g
 | Space | Handbrake |
 | R | Back onto the track |
 | C | Change camera |
+| L | Racing line on or off |
 | B | Look back |
 | Esc | Menu |
 
 Steering lock follows what the tyres can use at your speed, gears are automatic, and slides are partly caught for you. Gamepads work too. If the car feels too nervous or too slow to turn, change **Steering sensitivity** in Settings or in the Esc menu.
 
 Cars drive differently from each other. Weight shifts as you brake, accelerate and turn: brake in a straight line, lift to tighten the line, and go easy on the throttle out of slow corners in a powerful rear-driven car. Race cars gain grip with speed.
+
+The **racing line** runs along the road ahead: green means your speed is fine, amber lift, red brake. It uses the track's own AI line where that is a real racing line, and works one out where it is not. Switch it off with L or in Settings.
+
+Follow another car closely and its **slipstream** cuts your drag, so you gain on the straights. In corners the same disturbed air costs downforce, mostly at the front of race cars. Turbo engines take a moment to build boost. Tyres do not wear.
+
+In a race the board shows the gap to every driver in seconds: − is ahead of you, + is behind.
 
 Barriers, posts and other cars are solid. Glancing hits scrape along, and catching something off centre turns the car. After a reset, other cars pass through you for two seconds.
 
@@ -93,19 +100,26 @@ What is read from a mod:
 
 As in Assetto Corsa, only track meshes whose name starts with a digit can be hit.
 
-Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_car.json` are used instead), FMOD sound banks (see below), animations, and Custom Shaders Patch extras. Normal maps are ignored to keep things fast.
+Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_car.json` are used instead), animations, and Custom Shaders Patch extras. Normal maps are ignored to keep things fast.
 
-Each car's engine sound is synthesised from its type. To use recordings instead, put loops in the mod as `sfx/engine_<rpm>.wav` (or `.ogg`, `.mp3`), up to 8 files and 6 MB.
+### Engine sound
+
+A car uses the recordings from its own sound bank (`sfx/<car>.bank`): the game reads which clip belongs to which revs and throttle, and keeps only those, a few MB. When there is none, the sound is synthesised from the engine type. That also happens when:
+
+- the bank is encrypted or its samples are compressed (only plain PCM can be read; the game tells you when you add the car)
+- the mod has no bank of its own, only a `GUIDs.txt` that borrows the sound of another car
+
+Only the engine itself is taken from the bank; tyres, wind and hits are always synthesised. Cars added before this feature need adding again. You can also supply plain loops as `sfx/engine_<rpm>.wav` (or `.ogg`, `.mp3`), up to 8 files and 6 MB; they win over the bank.
 
 ## Graphics
 
 | Setting | |
 | --- | --- |
 | Low | Plain lighting, for weak graphics chips |
-| Medium | Shadows, clouds, sky reflections, asphalt that catches the sun |
-| High | Adds lacquered paint, road texture relief, glow, and blurred edges at speed |
+| Medium | Sun shadows, clouds, sky reflections, asphalt that catches the sun |
+| High | Adds lacquered paint, road texture relief, sharper and longer shadows, soft shade where things meet, glow, and blurred edges at speed |
 
-If the frame rate drops, the game first lowers the resolution and then switches off the glow and blur. The blur also stays off when the system asks for reduced motion.
+If the frame rate drops, the game first lowers the resolution and then switches off the soft shade, glow and blur. The blur also stays off when the system asks for reduced motion.
 
 ## Settings
 

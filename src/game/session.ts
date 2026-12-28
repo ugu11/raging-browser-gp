@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { encodeState, SEND_HZ, type CarState } from '../../shared/protocol.ts';
 import type { CarModel } from '../ac/car.ts';
 import type { Track } from '../ac/track.ts';
+import { airAround, type Air } from './air.ts';
 import { CAMERAS, CameraRig } from './camera.ts';
+import { gapText, Pace } from './gaps.ts';
 import { Hud, type Standing } from './hud.ts';
 import { Input } from './input.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
+import { RacingLine } from './racing-line.ts';
 import { RemoteCar, RESET_GRACE } from './remote.ts';
 import { SkidMarks } from './skid.ts';
 import { placeSound, Sound } from './audio.ts';
@@ -41,9 +44,14 @@ export class RaceSession {
   private input: Input;
   private view: CarView;
   private rig = new CameraRig();
-  private remotes = new Map<number, RemoteCar & { name: string }>();
+  private remotes = new Map<number, RemoteCar & { name: string; pace: Pace }>();
   private skids = new SkidMarks();
   private sound: Sound;
+  private pace = new Pace();
+  private air: Air = { tow: 0, dirty: 0, push: 0 };
+  private guide: RacingLine | null = null;
+  /** The driver switched the racing line on or off with a key. */
+  onLine: ((on: boolean) => void) | null = null;
   private accumulator = 0;
   private time = 0;
   private sendTimer = 0;
@@ -68,7 +76,7 @@ export class RaceSession {
     stage.scene.add(track.group, this.view.root, this.skids.mesh);
     for (const d of drivers) {
       if (d.me) continue;
-      const r = Object.assign(new RemoteCar(d.model, d.name, spawnOf(d)), { name: d.name });
+      const r = Object.assign(new RemoteCar(d.model, d.name, spawnOf(d)), { name: d.name, pace: new Pace() });
       this.remotes.set(d.slot, r);
       stage.scene.add(r.view.root);
     }
@@ -77,6 +85,7 @@ export class RaceSession {
     this.input = new Input((a) => {
       if (a === 'menu') onMenu();
       else if (a === 'camera') { this.rig.mode = (this.rig.mode + 1) % CAMERAS.length; this.rig.snap(); this.hud.note(CAMERAS[this.rig.mode]!, 1.2); }
+      else if (a === 'line') this.toggleLine();
       else if (this.started && !this.tracker.finished) this.reset();
     });
     this.input.enabled = true;
@@ -85,8 +94,24 @@ export class RaceSession {
   }
   setPaused(on: boolean) { this.input.enabled = !on; }
   setSensitivity(v: number) { this.car.steerSpeed = v; }
+  setRacingLine(on: boolean) {
+    const { spline, collider } = this.track;
+    if (on && !this.guide && spline) this.stage.scene.add((this.guide = new RacingLine(spline, collider, this.car.ability)).mesh);
+    if (this.guide) this.guide.mesh.visible = on;
+  }
+  private toggleLine() {
+    if (!this.track.spline) return this.hud.note('This track has no racing line', 2);
+    const on = !this.guide?.mesh.visible;
+    this.setRacingLine(on);
+    this.hud.note(`Racing line ${on ? 'on' : 'off'}`, 1.2);
+    this.onLine?.(on);
+  }
   setVolume(v: number) { this.sound.setVolume(v); }
-  receive(slot: number, s: CarState) { this.remotes.get(slot)?.push(s); }
+  receive(slot: number, s: CarState) {
+    const r = this.remotes.get(slot);
+    r?.push(s);
+    if (this.started) r?.pace.add(s.progress, s.time / 1000);
+  }
   dropDriver(slot: number) { const r = this.remotes.get(slot); if (r) { r.view.dispose(); this.remotes.delete(slot); } }
 
   private reset() {
@@ -127,6 +152,7 @@ export class RaceSession {
 
     const controls = !this.started ? null : tracker.finished ? COAST : this.input.read();
     if (controls === COAST && Math.abs(car.forwardSpeed) < 1) car.velocity.set(0, 0, 0);
+    car.air = airAround(car, [...this.remotes.values()].map((r) => r.ahead), this.air);
     this.accumulator = Math.min(this.accumulator + dt, 0.15);
     while (this.accumulator >= STEP) {
       this.accumulator -= STEP;
@@ -160,9 +186,11 @@ export class RaceSession {
     }
     if ((this.lodTimer += dt) > 0.25) { this.lodTimer = 0; track.updateLods(this.stage.camera.position); }
 
-    this.hud.frame(speed, car.rpm, car.specs.maxRpm, car.gear);
-    const standings: Standing[] = [{ name: this.me.name, me: true, progress: tracker.progress, x: this.pos.x, z: this.pos.z, done: tracker.finished, offline: false }];
-    for (const [slot, r] of this.remotes) standings.push({ name: r.name, me: false, progress: r.state?.progress ?? -1, x: r.position.x, z: r.position.z, done: !!tracker.totalLaps && (r.state?.progress ?? 0) >= tracker.totalLaps, offline: !!link?.offline(slot) });
+    if (link && this.started) this.pace.add(tracker.progress, (now - this.accumulator * 1000) / 1000);
+    this.guide?.update(tracker.s, Math.max(0, speed));
+    this.hud.frame(speed, car.rpm, car.specs.maxRpm, car.gear, this.air.tow);
+    const standings: Standing[] = [{ name: this.me.name, me: true, progress: tracker.progress, x: this.pos.x, z: this.pos.z, done: tracker.finished, offline: false, gap: '' }];
+    for (const [slot, r] of this.remotes) standings.push({ name: r.name, me: false, progress: r.state?.progress ?? -1, x: r.position.x, z: r.position.z, done: !!tracker.totalLaps && (r.state?.progress ?? 0) >= tracker.totalLaps, offline: !!link?.offline(slot), gap: this.started ? gapText(this.pace, r.pace, tracker.totalLaps) : '' });
     this.hud.slow(performance.now(), {
       lap: tracker.laps + 1, total: tracker.totalLaps, current: this.started && !tracker.finished ? this.time - tracker.lapStart : null,
       last: tracker.lapTimes.at(-1), best: tracker.best, valid: tracker.lapValid, lastValid: tracker.lapsValid.at(-1) !== false, warnings: limits.warnings, penalty: limits.penalty, standings, online: !!link, net: `${this.stage.fps} fps${link ? `  ${link.status()}` : ''}`,
@@ -208,6 +236,7 @@ export class RaceSession {
     this.sound.dispose();
     this.view.dispose();
     this.skids.dispose();
+    this.guide?.dispose();
     for (const r of this.remotes.values()) r.view.dispose();
     this.track.group.removeFromParent();
     this.hud.el.remove();

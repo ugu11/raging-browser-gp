@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CarShape } from '../ac/car.ts';
 import type { Collider, GroundHit, Surface } from '../ac/collider.ts';
 import type { CarSpecs } from '../ac/pack.ts';
+import { STILL, type Air } from './air.ts';
 import { hitWalls } from './collision.ts';
 
 export { collideCars } from './collision.ts';
@@ -76,6 +77,10 @@ export class CarPhysics {
   readonly under: (Surface | null)[] = [ROAD, ROAD, ROAD, ROAD];
   /** 0..1 power beyond what the driven tyres can take */
   wheelspin = 0;
+  /** What the cars around do to the air, set from outside. */
+  air: Readonly<Air> = STILL;
+  /** 0..1, how far a turbo has spun up; 1 for engines without one. */
+  boost = 1;
   readonly shape: CarShape;
   readonly specs: CarSpecs;
   readonly collider: Collider;
@@ -114,6 +119,8 @@ export class CarPhysics {
     this.drag = Math.max(1e-5, ((EFFICIENCY * best) / specs.mass / topSpeed - 0.1) / topSpeed ** 2);
   }
 
+  /** Grip and downforce, for whoever needs to know how fast a corner can be taken. */
+  get ability() { return { grip: this.mu, downforce: this.downforce, topSpeed: this.specs.topSpeed }; }
   /** Speed along the car's nose, m/s. */
   get forwardSpeed() { return this.velocity.dot(t1.set(0, 0, 1).applyQuaternion(this.rotation)); }
   get heading() { t1.set(0, 0, 1).applyQuaternion(this.rotation); return Math.atan2(t1.x, t1.z); }
@@ -124,6 +131,7 @@ export class CarPhysics {
     this.velocity.set(0, 0, 0);
     this.yawRate = this.steer = this.steerAngle = this.sliding = 0;
     this.gear = 1;
+    this.boost = this.specs.engine?.aspiration === 'turbo' ? 0 : 1;
     this.support = G;
     this.scrape = 0;
     this.wheelspin = this.accel.long = this.accel.lat = this.rates.long = this.rates.lat = 0;
@@ -166,7 +174,7 @@ export class CarPhysics {
     this.grounded = count;
     this.surface = worst;
     this.velocity.y -= G * dt;
-    this.velocity.addScaledVector(up, -Math.min(30, this.velocity.lengthSq() * this.downforce) * dt);
+    this.velocity.addScaledVector(up, -Math.min(30, this.velocity.lengthSq() * this.downforce * (1 - 0.35 * this.air.dirty)) * dt);
     if (!count) {
       // In the air: nose gently follows the flight path.
       if (this.velocity.lengthSq() > 100) this.alignUp(t2.set(0, 1, 0), 1.2 * dt);
@@ -225,6 +233,8 @@ export class CarPhysics {
     // What each tyre can give. Loading a tyre up helps less and less, so weight transfer costs grip.
     const nominal = G / 4;
     for (let i = 0; i < 4; i++) caps[i] = this.mu * grips[i]! * loads[i]! * clamp(1.06 - 0.06 * (loads[i]! / nominal), 0.7, 1.06);
+    // Behind another car the front wing loses more than the rear: a race car pushes wide.
+    if (specs.race && this.air.dirty) for (let i = 0; i < 2; i++) caps[i]! *= 1 - 0.1 * this.air.dirty;
 
     // Steering: a key press sweeps the wheel, and lock is limited to what the tyres can use at this speed.
     const target = clamp(input.steer, -1, 1);
@@ -243,10 +253,15 @@ export class CarPhysics {
     this.braking = brake > 0;
     this.gearbox(vl, throttle, dt);
 
+    if (specs.engine?.aspiration === 'turbo') {
+      // The turbo needs revs and an open throttle, and a moment.
+      const want = throttle * THREE.MathUtils.smoothstep(this.rpm / specs.maxRpm, 0.25, 0.6);
+      this.boost += (want - this.boost) * Math.min(1, (want > this.boost ? 3 : 5) * dt);
+    }
     let engine = 0;
     if (throttle > 0 && this.shiftTimer <= 0) {
       const wheelSpeed = Math.max(vl, (this.launchRpm / specs.maxRpm) * this.gearTop[this.gear - 1]!);
-      if (vl < this.gearTop[this.gear - 1]!) engine = (throttle * EFFICIENCY * this.powerAt(this.rpm)) / specs.mass / wheelSpeed;
+      if (vl < this.gearTop[this.gear - 1]!) engine = (throttle * EFFICIENCY * this.powerAt(this.rpm) * (0.72 + 0.28 * this.boost)) / specs.mass / wheelSpeed;
     } else if (reverse > 0 && vl > -MAX_REVERSE) engine = -5 * reverse;
 
     // Below walking pace slip angles are meaningless, so the car just rolls where the wheels point.
@@ -285,7 +300,7 @@ export class CarPhysics {
       slips[i] = clamp((Math.abs(alpha) - 0.11) / 0.16, 0, 1);
     }
 
-    const air = this.drag * vl * vl;
+    const air = this.drag * vl * vl * (1 - 0.4 * this.air.tow - 0.08 * this.air.push);
     let resist = stopping + (0.1 + surfaceDrag * Math.abs(vl) * 0.4) * hold + air;
     if (!throttle && !reverse) resist += (0.35 + 0.9 * (this.rpm / specs.maxRpm)) * hold; // engine braking
     const vl0 = vl;

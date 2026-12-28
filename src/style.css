@@ -104,11 +104,12 @@ progress::-webkit-progress-bar { background: #3a4147; } progress::-webkit-progre
 .hud { position: fixed; inset: 0; pointer-events: none; color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px rgb(0 0 0 / .65); }
 .hud > * { position: absolute; }
 .board { left: 24px; top: 20px; counter-reset: p; min-width: 170px; }
-.board li { counter-increment: p; background: rgb(20 24 27 / .62); padding: 3px 12px 3px 0; margin-bottom: 2px; font-weight: 600; text-shadow: none; }
+.board li { display: flex; counter-increment: p; background: rgb(20 24 27 / .62); padding: 3px 12px 3px 0; margin-bottom: 2px; font-weight: 600; text-shadow: none; }
 .board li::before { content: counter(p); display: inline-block; width: 30px; text-align: center; margin-right: 10px; }
+.board li b { margin-left: auto; padding-left: 18px; }
 .board .me { background: var(--flag); color: var(--ink); }
 .board .offline { opacity: .5; }
-.board .done::after { content: " finished"; font-weight: 500; opacity: .8; }
+.board .done span::after { content: " finished"; font-weight: 500; opacity: .8; }
 .timing { right: 24px; top: 18px; display: grid; gap: 1px; text-align: right; }
 .timing div { display: flex; justify-content: end; gap: 12px; align-items: baseline; }
 .timing b { font-size: 23px; min-width: 96px; }
@@ -116,6 +117,8 @@ progress::-webkit-progress-bar { background: #3a4147; } progress::-webkit-progre
 .dash { left: 50%; bottom: 24px; translate: -50% 0; display: flex; align-items: end; gap: 18px; }
 .gear { font-size: 88px; line-height: .78; min-width: 54px; text-align: center; }
 .dash p b { font-size: 46px; line-height: 1; display: inline-block; min-width: 76px; text-align: right; }
+[data-id=tow] { font-weight: 700; color: #7fe0ff; margin-left: 10px; }
+.dash p { white-space: nowrap; }
 .revs { width: 210px; height: 9px; background: rgb(20 24 27 / .6); margin-top: 4px; }
 .revs i { display: block; height: 100%; background: #fff; transform-origin: left; }
 .revs .red { background: #ff4a2e; }

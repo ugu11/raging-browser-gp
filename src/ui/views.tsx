@@ -50,7 +50,7 @@ export function Root({ app }: P) {
   </>;
 }
 
-const Keys = () => <p class="keys"><kbd>↑↓←→</kbd> or <kbd>WASD</kbd> drive, <kbd>Space</kbd> handbrake, <kbd>R</kbd> reset, <kbd>C</kbd> camera, <kbd>B</kbd> look back</p>;
+const Keys = () => <p class="keys"><kbd>↑↓←→</kbd> or <kbd>WASD</kbd> drive, <kbd>Space</kbd> handbrake, <kbd>R</kbd> reset, <kbd>C</kbd> camera, <kbd>B</kbd> look back, <kbd>L</kbd> racing line</p>;
 
 function HudMount({ app }: P) {
   const ref = useRef<HTMLDivElement>(null), hud = app.session!.hud;
@@ -178,6 +178,8 @@ function Settings({ app }: P) {
     <label class="field"><span>Steering sensitivity <b>{Math.round(app.saved.sensitivity * 100)}%</b></span>
       <input type="range" min={0.4} max={1.8} step={0.1} value={app.saved.sensitivity} onInput={(e) => app.setSensitivity(Number(e.currentTarget.value))} /></label>
     <p class="hint">Lower turns the wheel more gently when you press a key. Higher reacts faster.</p>
+    <div class="options"><span>Racing line</span><button class="switch" role="switch" aria-label="Racing line" aria-checked={app.saved.racingLine} onClick={() => app.setRacingLine(!app.saved.racingLine)}>{app.saved.racingLine ? 'On' : 'Off'}</button></div>
+    <p class="hint">Shows the way round on the road, red where you should brake. Press L while driving to switch it.</p>
     <label class="field">Graphics<select value={app.saved.quality} onChange={(e) => app.setQuality(e.currentTarget.value as Quality)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
     <label class="field">Volume<input type="range" min={0} max={1} step={0.05} value={app.saved.volume} onInput={(e) => app.setVolume(Number(e.currentTarget.value))} /></label>
     <p class="hint">Resolution adjusts by itself to keep the frame rate up.</p>

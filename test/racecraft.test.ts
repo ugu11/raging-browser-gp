@@ -1,0 +1,136 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { loadCar } from '../src/ac/car.ts';
+import { loadTrack, type Track } from '../src/ac/track.ts';
+import { buildBuiltinCar, buildBuiltinTrack } from '../src/builtin.ts';
+import { airAround } from '../src/game/air.ts';
+import type { Body } from '../src/game/collision.ts';
+import { gapText, gapTo, Pace } from '../src/game/gaps.ts';
+import { CarPhysics, STEP } from '../src/game/physics.ts';
+import { racingPath, RacingLine } from '../src/game/racing-line.ts';
+import { CARS, shape, spawn, until } from './bench.ts';
+import { gpu, limits, type Model } from './helpers.ts';
+
+let track: Track, model: Model;
+beforeAll(async () => {
+  track = await loadTrack(buildBuiltinTrack(), '', gpu, limits, () => {});
+  model = await loadCar(buildBuiltinCar(), 'Cobalt', gpu, limits);
+});
+const still = () => ({ tow: 0, dirty: 0, push: 0 });
+const body = (x: number, z: number, v = 60, o: Partial<Body> = {}): Body => ({ position: new THREE.Vector3(x, 0, z), rotation: new THREE.Quaternion(), velocity: new THREE.Vector3(0, 0, v), shape: shape(), mass: 1200, ...o });
+const air = (...rivals: Body[]) => airAround(body(0, 0), rivals, still());
+
+describe('slipstream', () => {
+  it('is strongest close behind and gone to the side, far back, at low speed or behind a ghost', () => {
+    const near = air(body(0, 8)).tow, mid = air(body(0, 25)).tow;
+    expect(near).toBeGreaterThan(0.8);
+    expect(mid).toBeGreaterThan(0.3); expect(mid).toBeLessThan(near);
+    expect([air(body(4, 8)), air(body(0, 80)), air(body(0, 8, 8)), air(body(0, 8, -60)), air(body(0, 8, 60, { solid: false }))].map((a) => a.tow)).toEqual([0, 0, 0, 0, 0]);
+    expect(air(body(0, 8)).dirty).toBeLessThan(near);
+    expect(air(body(0, -8)).push).toBeGreaterThan(0.2);
+    expect(air(body(0, 8), body(0, 16)).tow).toBeLessThanOrEqual(1);
+  });
+  it('lets a car catch the one ahead without becoming a rocket', () => {
+    const run = (tow: number) => { const c = spawn(CARS.gt!); c.velocity.set(0, 0, 65); c.air = { tow, dirty: 0, push: 0 }; until(c, { throttle: 1 }, () => false, 8); return c.forwardSpeed; };
+    const won = run(1) - run(0);
+    expect(won).toBeGreaterThan(1.5);
+    expect(won).toBeLessThan(8);
+  });
+  it('costs a race car cornering grip, but not much', () => {
+    const turn = (dirty: number) => { const c = spawn(CARS.formula!); c.velocity.set(0, 0, 60); c.air = { tow: 0, dirty, push: 0 }; until(c, { steer: 1 }, () => false, 1); return c.heading; };
+    expect(turn(1) / turn(0)).toBeGreaterThan(0.7);
+    expect(turn(1) / turn(0)).toBeLessThan(0.97);
+  });
+});
+
+it('makes a turbo wait for its boost and leaves other engines alone', () => {
+  const at = (aspiration: 'na' | 'turbo', seconds: number) => { const c = spawn({ ...CARS.gt!, engine: { aspiration } }); c.velocity.set(0, 0, 40); until(c, { throttle: 1 }, () => false, seconds); return c; };
+  expect(at('na', 0.3).boost).toBe(1);
+  expect(at('turbo', 0.1).boost).toBeLessThan(0.4);
+  expect(at('turbo', 2).boost).toBeGreaterThan(0.9);
+  expect(at('turbo', 0.5).forwardSpeed).toBeLessThan(at('na', 0.5).forwardSpeed);
+});
+
+describe('time gaps', () => {
+  /** Drives at `rate` laps per second from `from`. */
+  const drive = (p: Pace, from: number, rate: number, t0: number, t1: number) => { for (let t = t0; t <= t1 + 1e-9; t += 0.05) p.add(from + rate * (t - t0), t); return p; };
+  it('measures seconds between passing the same place', () => {
+    const me = drive(new Pace(), 0, 0.01, 0, 30), other = drive(new Pace(), 0.02, 0.01, 0, 30);
+    expect(gapTo(me, other, 3)!).toBeCloseTo(-2, 1);
+    expect(gapTo(other, me, 3)!).toBeCloseTo(2, 1);
+    expect(gapText(me, other, 3)).toBe('−2.0');
+    expect(gapText(other, me, 3)).toBe('+2.0');
+  });
+  it('grows while the car behind stands still', () => {
+    const me = drive(new Pace(), 0, 0.01, 0, 30), stuck = drive(new Pace(), 0, 0.01, 0, 10);
+    for (let t = 10; t <= 30; t += 0.05) stuck.add(0.1, t);
+    expect(gapTo(me, stuck, 3)!).toBeCloseTo(20, 0);
+  });
+  it('says nothing before both have passed the same place, and counts laps when lapped', () => {
+    const me = drive(new Pace(), -0.02, 0.01, 0, 1), ahead = drive(new Pace(), -0.005, 0.01, 0, 1);
+    expect(gapText(me, ahead, 3)).toBe('');
+    expect(gapText(new Pace(), ahead, 3)).toBe('');
+    expect(gapText(drive(new Pace(), 0, 0.05, 0, 50), drive(new Pace(), 0, 0.02, 0, 50), 9)).toBe('+1 lap');
+  });
+  it('freezes at the finish, and forgets ground lost to a reset', () => {
+    const me = drive(new Pace(), 0, 0.05, 0, 20), other = drive(new Pace(), 0, 0.04, 0, 25);
+    me.add(me.progress, 60); other.add(other.progress, 60);
+    expect(gapTo(me, other, 1)!).toBeCloseTo(5, 0);
+    const back = drive(new Pace(), 0, 0.01, 0, 20);
+    back.add(0.1, 20.1);
+    expect(back.passed(0.15)).toBeNull();
+    expect(back.passed(0.05)!).toBeCloseTo(5, 1);
+  });
+});
+
+describe('racing line', () => {
+  const ability = () => new CarPhysics(model.shape, model.specs, track.collider).ability;
+  it('stays on the road, cuts the corners and is faster than the middle', () => {
+    const line = track.spline!, p = racingPath(line, ability());
+    let far = 0, metres = 0, seconds = 0;
+    for (let i = 0; i < p.x.length; i++) {
+      const j = (i + 1) % p.x.length, d = Math.hypot(p.x[j]! - p.x[i]!, p.z[j]! - p.z[i]!);
+      far = Math.max(far, line.locate(p.x[i]!, p.y[i]!, p.z[i]!).distance);
+      metres += d; seconds += d / p.limit[i]!;
+    }
+    expect(far).toBeGreaterThan(4);
+    expect(far).toBeLessThan(5.6);
+    expect(metres).toBeLessThan(line.length);
+    // Pretending the road is a metre wide leaves only the middle.
+    const narrow = Object.assign(Object.create(line), { sample: (s: number) => ({ ...line.sample(s), left: 1.4, right: 1.4 }) });
+    const mid = racingPath(narrow, ability());
+    const slow = mid.limit.reduce((t, v) => t + mid.length / mid.x.length / v, 0);
+    expect(seconds).toBeLessThan(slow * 0.95);
+  });
+  it('gives speeds a keyboard driver can hold: following it and its colours laps cleanly', () => {
+    const car = new CarPhysics(model.shape, model.specs, track.collider), p = racingPath(track.spline!, car.ability), s0 = track.spawns[0]!, n = p.x.length, gap = p.at[1]!;
+    car.place(s0.position.clone(), s0.heading);
+    let off = 0, worst = 0, t = 0, s = track.spline!.locate(s0.position.x, s0.position.y, s0.position.z).s, gone = 0;
+    for (; t < 150 && gone < p.length; t += STEP) {
+      const at = track.spline!.locate(car.position.x, car.position.y, car.position.z, s).s, v = car.forwardSpeed;
+      gone += Math.atan2(Math.sin(((at - s) / p.length) * 2 * Math.PI), Math.cos(((at - s) / p.length) * 2 * Math.PI)) * p.length / (2 * Math.PI);
+      s = at;
+      const point = (d: number) => Math.round((s + d) / gap) % n, k = point(5 + v * 0.35);
+      let err = Math.atan2(p.x[k]! - car.position.x, p.z[k]! - car.position.z) - car.heading;
+      err = Math.atan2(Math.sin(err), Math.cos(err));
+      const limit = p.limit[point(v * 0.15)]!;
+      car.step({ throttle: v < limit * 0.98 ? 1 : 0, brake: v > limit * 1.02 ? 1 : 0, steer: err > 0.02 ? 1 : err < -0.02 ? -1 : 0, handbrake: false });
+      if (car.under.every((u) => u && u.kind !== 'road' && u.kind !== 'kerb')) off++;
+      const m = point(0); if (gone > 200) worst = Math.max(worst, Math.hypot(p.x[m]! - car.position.x, p.z[m]! - car.position.z));
+    }
+    console.log(`lap on the line ${t.toFixed(1)} s, furthest from it ${worst.toFixed(1)} m`);
+    expect(gone).toBeGreaterThanOrEqual(p.length);
+    expect(off).toBe(0);
+    expect(worst).toBeLessThan(4.5);
+  });
+  it('lies on the road', () => {
+    const line = new RacingLine(track.spline!, track.collider, ability()), pos = line.mesh.geometry.getAttribute('position');
+    const hit = { distance: 0, point: new THREE.Vector3(), normal: new THREE.Vector3(), surface: { kind: 'road' as const, grip: 1, drag: 0 } };
+    for (let i = 0; i < pos.count; i += 7) {
+      const at = new THREE.Vector3().fromBufferAttribute(pos, i);
+      at.y += 1;
+      expect(track.collider.cast(at, new THREE.Vector3(0, -1, 0), 3, hit)).toBe(true);
+      expect(Math.abs(hit.distance - 1.025)).toBeLessThan(0.06);
+    }
+  });
+});

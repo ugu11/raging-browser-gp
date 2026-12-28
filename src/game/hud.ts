@@ -6,7 +6,7 @@ export const clock = (s: number | null | undefined) => {
   const ms = Math.round(s * 1000);
   return `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
 };
-export interface Standing { name: string; me: boolean; progress: number; x: number; z: number; done: boolean; offline: boolean }
+export interface Standing { name: string; me: boolean; progress: number; x: number; z: number; done: boolean; offline: boolean; /** Seconds or laps to the player, minus when ahead. */ gap: string }
 
 /** Driving overlay. Plain DOM writes, throttled, so it never competes with the renderer. */
 export class Hud {
@@ -25,7 +25,7 @@ export class Hud {
       <div class="lights" data-id="lights" hidden><i></i><i></i><i></i><i></i><i></i></div>
       <p class="note" data-id="note" role="status"></p>
       <canvas class="map" data-id="map"></canvas>
-      <div class="dash"><b class="gear" data-id="gear"></b><div><p><b data-id="speed"></b> km/h</p><div class="revs"><i data-id="revs"></i></div></div></div>
+      <div class="dash"><b class="gear" data-id="gear"></b><div><p><b data-id="speed"></b> km/h <span data-id="tow" hidden>Slipstream</span></p><div class="revs"><i data-id="revs"></i></div></div></div>
       <p class="net" data-id="net"></p>`;
     for (const e of this.el.querySelectorAll<HTMLElement>('[data-id]')) this.$[e.dataset.id!] = e;
     if (spline) this.drawMap(spline, startS);
@@ -72,7 +72,8 @@ export class Hud {
     clearTimeout(this.noteTimer);
     if (seconds) this.noteTimer = window.setTimeout(() => this.set('note', ''), seconds * 1000);
   }
-  frame(speed: number, rpm: number, maxRpm: number, gear: number) {
+  frame(speed: number, rpm: number, maxRpm: number, gear: number, tow: number) {
+    this.$.tow!.hidden = tow < (this.$.tow!.hidden ? 0.25 : 0.15);
     this.set('speed', String(Math.round(Math.abs(speed) * 3.6)));
     this.set('gear', gear < 0 ? 'R' : String(gear));
     const f = Math.min(1, rpm / maxRpm);
@@ -99,11 +100,14 @@ export class Hud {
       this.cache.set('board', key);
       this.$.board!.replaceChildren(...(d.online ? order : []).map((s) => {
         const li = document.createElement('li');
-        li.textContent = s.name;
+        const name = document.createElement('span'), gap = document.createElement('b');
+        name.textContent = s.name;
+        li.append(name, gap);
         li.className = [s.me && 'me', s.done && 'done', s.offline && 'offline'].filter(Boolean).join(' ');
         return li;
       }));
     }
+    if (d.online) order.forEach((s, i) => { const b = this.$.board!.children[i]?.lastElementChild; if (b && b.textContent !== s.gap) b.textContent = s.gap; });
     if (this.map) {
       const g = this.map.canvas.getContext('2d')!, w = 190;
       g.clearRect(0, 0, w, w);

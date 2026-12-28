@@ -58,7 +58,7 @@ export class Input {
     for (const r of this.held) {
       c.throttle = Math.max(c.throttle, r.throttle);
       c.brake = Math.max(c.brake, r.brake);
-      c.handbrake ||= r.handbrake;
+      if (Number(r.handbrake) > Number(c.handbrake)) c.handbrake = r.handbrake;
       // Whichever is turned furthest steers, so a wheel lying idle does not get in the way.
       if (Math.abs(r.steer) > Math.abs(c.steer)) { c.steer = r.steer; this.device = r.device; }
     }

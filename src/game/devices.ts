@@ -9,7 +9,7 @@ export type Role = 'steer' | 'throttle' | 'brake' | 'handbrake' | 'look' | Actio
 /** What the driver showed us during setup. `steer` runs from straight ahead to full left. */
 export type Wheel = Partial<Record<Role, Source>> & Record<'steer' | 'throttle' | 'brake', Source>;
 /** All positive to the left, pedals 0 to 1. */
-export interface Reading { steer: number; throttle: number; brake: number; handbrake: boolean; look: boolean; pressed: Set<Action>; device: NonNullable<Controls['device']> }
+export interface Reading { steer: number; throttle: number; brake: number; handbrake: Controls['handbrake']; look: boolean; pressed: Set<Action>; device: NonNullable<Controls['device']> }
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const ACTIONS: Action[] = ['reset', 'camera', 'line', 'menu'];
@@ -42,7 +42,8 @@ export function readWheel(pads: Pad[], w: Wheel, range: number): Reading | null 
   const on = (r: Role) => value(pads, w[r]) > 0.5;
   return {
     steer: clamp(value(pads, w.steer) / range, -1, 1), throttle: clamp(value(pads, w.throttle), 0, 1), brake: clamp(value(pads, w.brake), 0, 1),
-    handbrake: on('handbrake'), look: on('look'), pressed: new Set(ACTIONS.filter(on)), device: 'wheel',
+    // A lever passes on how far it is pulled, a button only that it is.
+    handbrake: w.handbrake?.kind === 'axis' ? clamp(value(pads, w.handbrake), 0, 1) : on('handbrake'), look: on('look'), pressed: new Set(ACTIONS.filter(on)), device: 'wheel',
   };
 }
 
@@ -67,7 +68,7 @@ export const STEPS: { role: Role; ask: string; optional?: boolean }[] = [
   { role: 'steer', ask: 'Turn the wheel a quarter turn to the left and hold it' },
   { role: 'throttle', ask: 'Press the throttle all the way, then let go' },
   { role: 'brake', ask: 'Press the brake as hard as you ever will, then let go' },
-  { role: 'handbrake', ask: 'Pull the handbrake or press a button for it', optional: true },
+  { role: 'handbrake', ask: 'Pull the handbrake all the way and let go, or press a button for it', optional: true },
   { role: 'reset', ask: 'Press a button to put the car back on the track', optional: true },
   { role: 'camera', ask: 'Press a button to change camera', optional: true },
   { role: 'look', ask: 'Press a button to look back', optional: true },
@@ -118,8 +119,8 @@ export class WheelSetup {
       return this.take(role, { ...s, from: 0, to: Math.sign(s.to - s.from) });
     }
     for (const s of live) if (moved(s) > (this.peak.has(key(s)) ? moved(this.peak.get(key(s))!) : PRESSED)) this.peak.set(key(s), s);
-    // Some pedals press a button as well; the axis is the one that knows how far.
-    const peaks = [...this.peak.values()], pedal = role === 'throttle' || role === 'brake';
+    // Some pedals and levers press a button as well; the axis is the one that knows how far.
+    const peaks = [...this.peak.values()], pedal = role === 'throttle' || role === 'brake' || role === 'handbrake';
     const best = pedal ? most('axis', peaks) ?? most('button', peaks) : most('button', peaks) ?? most('axis', peaks);
     const back = best && live.find((s) => key(s) === key(best));
     if (!best || (back && moved(back) > moved(best) * 0.3)) return false;

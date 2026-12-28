@@ -8,8 +8,8 @@ import { hitWalls } from './collision.ts';
 
 export { collideCars } from './collision.ts';
 
-/** Pedals 0 to 1, steering -1 to 1 with left positive. `device` is left out for keys, which need smoothing that a stick or wheel does not. */
-export interface Controls { throttle: number; brake: number; steer: number; handbrake: boolean; device?: 'stick' | 'wheel' }
+/** Pedals 0 to 1, steering -1 to 1 with left positive. A handbrake lever that knows how far it is up gives that, 0 to 1. `device` is left out for keys, which need smoothing that a stick or wheel does not. */
+export interface Controls { throttle: number; brake: number; steer: number; handbrake: boolean | number; device?: 'stick' | 'wheel' }
 
 export const STEP = 1 / 120;
 const G = 9.81;
@@ -302,7 +302,8 @@ export class CarPhysics {
     const lock = Math.min(0.55, (shape.wheelbase * this.mu * ((grips[0]! + grips[1]!) / 2) * Math.max(G, total)) / Math.max(1, speed * speed) + 0.65 * peak);
     const drift = vl > 6 ? Math.atan2(vs, vl) : 0, slid = Math.abs(drift) / peak;
     // The car steers into a slide by itself, more so on loose ground, except into one the driver asks for with handbrake and steering together.
-    this.pulled += ((input.handbrake ? 1 : 0) - this.pulled) * Math.min(1, 12 * dt);
+    const pull = clamp(Number(input.handbrake), 0, 1);
+    this.pulled += (pull - this.pulled) * Math.min(1, 12 * dt);
     const help = 1 - this.pulled * clamp(-Math.sign(drift) * this.steer, 0, 1);
     // Throttle and steering into the slide hold it. Keys are tapped, so easing the steering ends that later than lifting does.
     const power = input.brake > 0 ? 0 : clamp(input.throttle, 0, 1), into = Math.abs(drift) < 0.05 ? Math.abs(target) : -Math.sign(drift) * target;
@@ -328,8 +329,8 @@ export class CarPhysics {
       const want = throttle * THREE.MathUtils.smoothstep(this.rpm / specs.maxRpm, 0.25, 0.6);
       this.boost += (want - this.boost) * Math.min(1, (want > this.boost ? 3 : 5) * dt);
     }
-    // The handbrake lets go of the driven rear wheels. The front ones keep their share.
-    const locked = input.handbrake, connected = !locked || specs.drive !== 'RWD';
+    // The handbrake lets go of the driven rear wheels, bit by bit on a lever. The front ones keep their share.
+    const connected = specs.drive === 'RWD' ? 1 - pull : 1, rolls = 1 - pull;
     const drivenLoad = [0, 1, 2, 3].reduce((s, i) => s + (this.driven[i]! ? caps[i]! : 0), 0) || 1;
     let engine = 0;
     if (throttle > 0 && this.shiftTimer <= 0 && connected) {
@@ -339,11 +340,12 @@ export class CarPhysics {
       const full = vl < this.gearTop[this.gear - 1]! ? (EFFICIENCY * this.powerAt(rpm) * (0.72 + 0.28 * this.boost)) / specs.mass / wheelSpeed : 0;
       // The pedal shares out what the tyres can take; power beyond that waits for the last bit of travel.
       engine = throttle * Math.min(full, drivenLoad) + Math.max(0, full - drivenLoad) * clamp(throttle * 5 - 4, 0, 1);
-    } else if (reverse > 0 && connected && vl > -MAX_REVERSE) engine = -5 * reverse;
+      engine *= connected;
+    } else if (reverse > 0 && connected && vl > -MAX_REVERSE) engine = -5 * reverse * connected;
 
     // Below walking pace slip angles are meaningless, so the car just rolls where the wheels point.
     // A locked axle does not roll, so a handbrake turn slides on until it has all but stopped.
-    const k = locked ? THREE.MathUtils.smoothstep(speed, 1, 3) : THREE.MathUtils.smoothstep(speed, 2.5, 6.5);
+    const k = THREE.MathUtils.smoothstep(speed, THREE.MathUtils.lerp(2.5, 1, pull), THREE.MathUtils.lerp(6.5, 3, pull));
     const way = Math.sign(vl) || 1, cos = Math.cos(this.steerAngle), sin = Math.sin(this.steerAngle);
     // With one side on loose ground the wheels that grip would pull the car round, and keys are too coarse to hold it.
     const even = 1 - 0.35 * Math.abs(this.loose[0]! + this.loose[2]! - this.loose[1]! - this.loose[3]!);
@@ -356,15 +358,17 @@ export class CarPhysics {
       const wl = steered ? along * cos + across * sin : along, ws = steered ? across * cos - along * sin : across;
       const alpha = Math.atan2(ws, Math.max(0.5, Math.abs(wl)));
       this.angles[i] = Math.abs(alpha) * k;
-      if (!steered && locked) {
+      // With the lever part of the way up the rear tyres do some of both: roll and drag.
+      const part = steered ? 1 : rolls;
+      if (part < 1) {
         // A locked tyre no longer steers or rolls: it drags against the way it moves over the ground, and holds best at rest.
         const over = Math.max(Math.hypot(along, across), 0.01), drag = cap * THREE.MathUtils.lerp(1, THREE.MathUtils.lerp(LOCKED, LOOSE_LOCKED, this.loose[i]!), k);
         const bx = (-drag * along / over) * k, by = (-drag * across / over) * k;
-        side += by;
-        turn += z * by - x * bx;
-        stopping += drag * THREE.MathUtils.lerp(1, Math.abs(along) / over, k);
-        slips[i] = speed > 1 ? 1 : 0;
-        continue;
+        side += by * pull;
+        turn += (z * by - x * bx) * pull;
+        stopping += drag * THREE.MathUtils.lerp(1, Math.abs(along) / over, k) * pull;
+        slips[i] = speed > 1 ? pull : 0;
+        if (!part) continue;
       }
       const own = this.peak * later(this.loose[i]!);
       const wanted = curve(alpha / own) * (steered ? 1 : this.rear) * k;
@@ -382,16 +386,16 @@ export class CarPhysics {
       if (!steered && throttle > 0) lateral *= 1 - 0.14 * spin;
       const fy = -cap * wanted * lateral;
       const bx = steered ? fx * cos - fy * sin : fx, by = steered ? fx * sin + fy * cos : fy;
-      push += bx;
-      side += by;
-      turn += z * by - x * bx * even;
-      stopping += fb;
-      slips[i] = clamp((Math.abs(alpha) / own - 0.79) / 1.15, 0, 1);
+      push += bx * part;
+      side += by * part;
+      turn += (z * by - x * bx * even) * part;
+      stopping += fb * part;
+      slips[i] = Math.max(part < 1 ? slips[i]! : 0, clamp((Math.abs(alpha) / own - 0.79) / 1.15, 0, 1));
     }
 
     const air = this.drag * vl * vl * (1 - 0.4 * this.air.tow - 0.08 * this.air.push);
     let resist = stopping + (0.1 + surfaceDrag * Math.abs(vl) * 0.4) * hold + air;
-    if (connected) resist += Math.max(0, 1 - this.throttle * 5) * (0.35 + 0.9 * (this.rpm / specs.maxRpm)) * hold; // engine braking, gone after the first bit of throttle
+    resist += connected * Math.max(0, 1 - this.throttle * 5) * (0.35 + 0.9 * (this.rpm / specs.maxRpm)) * hold; // engine braking, gone after the first bit of throttle
     const vl0 = vl;
     vl += push * dt;
     vl = Math.abs(vl) <= resist * dt && !engine ? 0 : vl - Math.sign(vl) * Math.min(Math.abs(vl), resist * dt);
@@ -415,10 +419,10 @@ export class CarPhysics {
       this.yawRate = THREE.MathUtils.lerp(this.yawRate + (rollYaw - this.yawRate) * settle, yaw, k);
       ay = ((next - vs) / dt) * k;
       vs = next;
-      if (speed < 0.3 && !engine && (locked || !input.steer)) vs = 0;
+      if (speed < 0.3 && !engine && (pull > 0.5 || !input.steer)) vs = 0;
     }
     let slide = Math.max(slips[2]!, slips[3]!, slips[0]! * 0.8, slips[1]! * 0.8) * k;
-    if (locked && speed > 5) slide = Math.max(slide, 0.5);
+    if (pull && speed > 5) slide = Math.max(slide, 0.5 * pull);
     if (vl * way > 1) slide = Math.max(slide, spin * 0.7);
     if (engine > 0) for (let i = 0; i < 4; i++) if (this.driven[i]!) slips[i] = Math.max(slips[i]!, spin);
     this.wheelspin += (spin - this.wheelspin) * Math.min(1, 12 * dt);

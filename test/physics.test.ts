@@ -172,6 +172,19 @@ describe.each(layouts)('handbrake, %s', (_, specs) => {
       expect(c.velocity.length() * 3.6).toBeGreaterThan(kmh * 0.4);
     }
   });
+  it('works by how far a lever is pulled, and fully up like the key', () => {
+    for (const ground of [flat(), flat(gravel)]) {
+      const swing = (handbrake: number | boolean) => { const c = rolling(80, ground); until(c, { steer: 1 }, () => false, 0.2); until(c, { steer: 1, handbrake }, () => false, 0.4); let most = 0; until(c, {}, () => false, 1.5, () => { most = Math.max(most, tail(c)); }); return most; };
+      const stop = (handbrake: number | boolean) => { const c = rolling(80, ground), z = c.position.z; until(c, { handbrake }, () => c.forwardSpeed < 0.3, 25); return c.position.z - z; };
+      const levels = [0, 0.25, 0.5, 0.75, 1], swings = levels.map(swing), stops = levels.map(stop);
+      for (let i = 1; i < levels.length; i++) {
+        expect(swings[i]! - swings[i - 1]!).toBeGreaterThan(1.5);
+        expect(swings[i]! - swings[i - 1]!).toBeLessThan((swings[4]! - swings[0]!) * 0.45); // no sudden step anywhere
+        expect(stops[i]!).toBeLessThan(stops[i - 1]! * 0.97);
+      }
+      expect([swing(true), stop(true), swing(false), stop(false)]).toEqual([swings[4], stops[4], swings[0], stops[0]]);
+    }
+  });
   it('brings the car right round from 60 km/h', () => {
     for (const ground of [flat(), flat(gravel)]) {
       const c = rolling(60, ground);

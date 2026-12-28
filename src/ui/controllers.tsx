@@ -19,10 +19,10 @@ export function Controllers({ app }: { app: App }) {
     if (phase instanceof WheelSetup && phase.update(pads, performance.now())) { if (phase.done) finish(phase); else setStep(phase.step); }
     const el = bars.current;
     if (!el) return;
-    const all = readAll(pads, wheel, wheelRange), most = (k: 'throttle' | 'brake') => Math.max(0, ...all.map((r) => r[k]));
+    const all = readAll(pads, wheel, wheelRange), most = (k: 'throttle' | 'brake' | 'handbrake') => Math.max(0, ...all.map((r) => Number(r[k])));
     const steer = all.reduce((s, r) => (Math.abs(r.steer) > Math.abs(s) ? r.steer : s), 0);
-    const [a, b, c] = el.querySelectorAll('meter');
-    a!.value = -steer; b!.value = most('throttle'); c!.value = most('brake');
+    const [a, b, c, d] = el.querySelectorAll('meter');
+    a!.value = -steer; b!.value = most('throttle'); c!.value = most('brake'); d!.value = most('handbrake');
   });
   if (phase === 'ready') return <>
     <p>Press a button on the wheel, turn it a little and press each pedal once. The browser only sees a controller after that.</p>
@@ -43,7 +43,7 @@ export function Controllers({ app }: { app: App }) {
   }
   return <>
     <Found names={names} />
-    {names && <div class="meters" ref={bars}><span>Steering</span><meter min={-1} max={1} aria-label="Steering" /><span>Throttle</span><meter aria-label="Throttle" /><span>Brake</span><meter aria-label="Brake" /></div>}
+    {names && <div class="meters" ref={bars}><span>Steering</span><meter min={-1} max={1} aria-label="Steering" /><span>Throttle</span><meter aria-label="Throttle" /><span>Brake</span><meter aria-label="Brake" /><span>Handbrake</span><meter aria-label="Handbrake" /></div>}
     <h3>Racing wheel and pedals</h3>
     <p class="hint">Moza, Fanatec, Logitech, Thrustmaster and others, including pedals with their own USB cable. Set yours up once and this browser remembers it. Browsers cannot send force feedback to a wheel, so set a centring spring in the wheel's own software.</p>
     {wheel && <label class="field"><span>Wheel travel for full steering <b>{Math.round(wheelRange * 100)}%</b></span>

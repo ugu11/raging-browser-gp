@@ -51,6 +51,15 @@ describe('wheels', () => {
     base.axes[0] = 0.8;
     expect(read().steer).toBe(-1);
   });
+  it('passes on how far a handbrake lever is pulled, also one that clicks a button on the way', () => {
+    const w = device('Wheel', [0, -1, -1]), lever = device('USB handbrake', [-1], 1), pads = [w, lever];
+    const pull = () => { const a = axis(lever, 0, 1)(), b = press(lever, 0)(); return () => { a(); b(); }; };
+    const s = teach(pads, [axis(w, 0, -0.5), axis(w, 1, 1), axis(w, 2, 1), pull]);
+    expect(s.wheel!.handbrake).toMatchObject({ id: 'USB handbrake', kind: 'axis', i: 0 });
+    const at = (v: number) => { lever.axes[0] = v; return readAll(pads, s.wheel, 1)[0]!.handbrake; };
+    expect([at(-1), at(1)]).toEqual([0, 1]);
+    expect(at(0)).toBeCloseTo(0.5);
+  });
   it('learns pedals that share one axis', () => {
     const w = device('Old wheel', [0, 0]), s = teach([w], [axis(w, 0, -0.5), axis(w, 1, -1), axis(w, 1, 1)]);
     w.axes[1] = -0.5;

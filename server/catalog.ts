@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { SPEC_LIMITS, type CatalogChange, type CatalogItem, type SpecChanges } from '../shared/catalog.ts';
+import { ASPIRATIONS, engineCode, ENGINES, type EngineSpecs } from '../src/ac/engine.ts';
 import { Pack } from '../src/ac/pack.ts';
 import type { Bucket } from './bucket.ts';
 import { HASH, receiveFile } from './receive.ts';
@@ -202,6 +203,15 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   return v;
 }
 
+/** Only the engines the admin page offers, so nothing odd reaches the sound code. */
+function engineChange(v: unknown): Partial<EngineSpecs> | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const { aspiration, ...kind } = v as Partial<EngineSpecs>, code = engineCode(kind);
+  const { label: _label, ...known } = code ? ENGINES[code]! : { label: '' };
+  const out: Partial<EngineSpecs> = { ...(code && { flatPlane: false, ...known }), ...(typeof aspiration === 'string' && Object.hasOwn(ASPIRATIONS, aspiration) && { aspiration }) };
+  return Object.keys(out).length ? out : undefined;
+}
+
 function apply(item: CatalogItem, c: CatalogChange) {
   if (typeof c.visible === 'boolean') item.visible = c.visible;
   if (c.name !== undefined) item.name = clean(c.name, 80) || undefined;
@@ -213,6 +223,8 @@ function apply(item: CatalogItem, c: CatalogChange) {
     }
     if (['RWD', 'FWD', 'AWD'].includes(c.specs.drive as string)) s.drive = c.specs.drive;
     if (typeof c.specs.race === 'boolean') s.race = c.specs.race;
+    const engine = engineChange(c.specs.engine);
+    if (engine) s.engine = engine;
     item.specs = Object.keys(s).length ? s : undefined;
   }
   const layouts = new Set(item.manifest.layouts?.map((l) => l.id));

@@ -3,7 +3,7 @@ export interface SourceFile { path: string; size: number; read(): Promise<Blob |
 
 const norm = (p: string) => p.replace(/\\/g, '/').replace(/^\.?\/+/, '');
 /** Skips sound banks, videos and similar before they are decompressed. */
-const useful = (p: string) => /\.(kn5|ini|json|ai|acd|lut|dds|png|jpe?g)$/i.test(p) && !/(^|\/)(extension|sfx|__MACOSX)\//i.test(p);
+const useful = (p: string) => /(^|\/)sfx\/engine(_\d{3,5})?\.(wav|ogg|mp3)$/i.test(p) || /\.(kn5|ini|json|ai|acd|lut|dds|png|jpe?g)$/i.test(p) && !/(^|\/)(extension|sfx|__MACOSX)\//i.test(p);
 
 export async function openArchive(file: File): Promise<SourceFile[]> {
   if (/\.kn5$/i.test(file.name)) return [{ path: file.name, size: file.size, read: async () => file }];

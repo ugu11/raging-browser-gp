@@ -77,6 +77,12 @@ describe('admin catalogue', () => {
     const [item] = await visible();
     expect(effectiveManifest(item!)).toMatchObject({ name: 'Fast car', specs: { mass: 300, grip: 1.4, power: 200e3, drive: 'AWD', gears: 6 } });
     expect(item!.outlines).toEqual({});
+    await admin('PATCH', `/${key}`, JSON.stringify({ specs: { engine: { cylinders: 8, layout: 'V', flatPlane: true, aspiration: 'turbo', idle: 1, x: 1 } } }));
+    expect(effectiveManifest((await visible())[0]!).specs!.engine).toEqual({ cylinders: 8, layout: 'V', flatPlane: true, aspiration: 'turbo' });
+    for (const engine of ['V8', { cylinders: 1e9, layout: 'V', aspiration: 'toString' }, null, []]) {
+      await admin('PATCH', `/${key}`, JSON.stringify({ specs: { engine } }));
+      expect((await visible())[0]!.specs).toBeUndefined();
+    }
     await admin('PATCH', `/${key}`, JSON.stringify({ specs: {} }));
     expect(effectiveManifest((await visible())[0]!).specs!.mass).toBe(1000);
 

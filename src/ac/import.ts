@@ -1,4 +1,5 @@
 import type { SourceFile } from './archive.ts';
+import { readEngine } from './engine.ts';
 import { parseKn5, walk } from './kn5.ts';
 import { Pack, type CarSpecs, type Layout } from './pack.ts';
 import { decodeText, num, parseIni, parseLooseJson, vec, type Ini } from './text.ts';
@@ -81,7 +82,9 @@ class Files {
   async ini(p: string): Promise<Ini> { const f = this.get(p); return f ? parseIni(decodeText(await bytes(f))) : {}; }
 }
 
-const SKIN_BUDGET = 160 * 1024 * 1024;
+const SKIN_BUDGET = 160 * 1024 * 1024, SOUND_BUDGET = 6 * 1024 * 1024;
+/** Plain engine recordings, optionally with the rpm they were made at. */
+export const RECORDING = /^sfx\/engine(?:_(\d{3,5}))?\.(?:wav|ogg|mp3)$/i;
 
 /** AC names the main model after the folder; otherwise the biggest one that is not a LOD or helper wins. */
 export function mainCarModel<T extends { path: string; size: number }>(files: T[], id: string): T | undefined {
@@ -107,10 +110,12 @@ async function buildCar(id: string, list: SourceFile[]): Promise<Pack> {
     skins.push(skin);
     keep.push(...sf);
   }
-  return Pack.build({ kind: 'car', id, name: String(ui.name || id), author: ui.author ? String(ui.author) : undefined, skins, specs: await carSpecs(files, ui) }, await collect(keep));
+  let quota = SOUND_BUDGET;
+  for (const f of list.filter((f) => RECORDING.test(f.path)).sort((a, b) => a.path.localeCompare(b.path)).slice(0, 8)) if ((quota -= f.size) >= 0) keep.push(f);
+  return Pack.build({ kind: 'car', id, name: String(ui.name || id), author: ui.author ? String(ui.author) : undefined, skins, specs: await carSpecs(id, files, ui) }, await collect(keep));
 }
 
-async function carSpecs(files: Files, ui: Record<string, any>): Promise<CarSpecs> {
+async function carSpecs(id: string, files: Files, ui: Record<string, any>): Promise<CarSpecs> {
   const [car, engine, drivetrain, tyres, suspension] = await Promise.all(['car', 'engine', 'drivetrain', 'tyres', 'suspensions'].map((n) => files.ini(`data/${n}.ini`))) as [Ini, Ini, Ini, Ini, Ini];
   const s = ui.specs ?? {};
   const clamp = (v: number | undefined, lo: number, hi: number, d: number) => (v && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
@@ -142,6 +147,8 @@ async function carSpecs(files: Files, ui: Record<string, any>): Promise<CarSpecs
   const fw = num(suspension.BASIC?.CG_LOCATION);
   if (fw) specs.frontWeight = Math.min(0.68, Math.max(0.32, fw));
   if (/\b(race|racing|gt[1-4]|gte|formula|f1|lmp\w*|prototype|dtm|single.?seater)\b/.test(`${tags} ${String(ui.class ?? '').toLowerCase()}`)) specs.race = true;
+  const sound = readEngine(id, ui, engine);
+  if (sound) specs.engine = sound;
   const eye = vec(car.GRAPHICS?.DRIVEREYES);
   const offset = vec(car.BASIC?.GRAPHICS_OFFSET);
   // DRIVEREYES is relative to the centre of gravity; subtracting the offset puts it in model space.

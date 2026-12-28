@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { mainCarModel } from './import.ts';
+import { engineOf, type Engine } from './engine.ts';
+import { mainCarModel, RECORDING } from './import.ts';
 import { parseKn5, type Kn5Node } from './kn5.ts';
 import { buildMaterial, isHiddenMaterial, TextureBank, type GpuSupport, type TextureLimits } from './materials.ts';
 import { MeshBatch } from './merge.ts';
@@ -25,7 +26,12 @@ export interface CarInstance {
   wheels: THREE.Group[];
   eye: THREE.Vector3;
 }
-export interface CarModel { shape: CarShape; specs: CarSpecs; instance(): CarInstance; dispose(): void }
+export interface CarModel {
+  shape: CarShape; specs: CarSpecs; engine: Engine;
+  /** Engine sound files the mod brought along. */
+  recordings: { rpm: number; data: ArrayBuffer }[];
+  instance(): CarInstance; dispose(): void;
+}
 
 const HIDDEN = /^(RIM_BLUR|COCKPIT_LR|STEER_LR|DAMAGE_GLASS|CINTURE_ON|SEATBELT_ON|AC_|COLLIDER)/i;
 
@@ -102,8 +108,10 @@ export async function loadCar(pack: Pack, skin: string | undefined, gpu: GpuSupp
     halfWidth: THREE.MathUtils.clamp(size.x / 2, 0.5, 1.3), front: body.max.z - midZ, rear: body.min.z - midZ, height: body.max.y - ground,
   };
 
+  const recordings = await Promise.all(pack.paths.filter((p) => RECORDING.test(p)).slice(0, 8).map(async (p) => ({ rpm: Number(RECORDING.exec(p)![1] ?? 0), data: (await pack.read(p))! })));
+
   return {
-    shape, specs,
+    shape, specs, engine: engineOf(pack.manifest.id, pack.manifest.name, specs), recordings,
     instance() {
       const root = new THREE.Group(), bodyGroup = new THREE.Group(), inner = new THREE.Group();
       const meshes = (list: Part[], to: THREE.Object3D) => {

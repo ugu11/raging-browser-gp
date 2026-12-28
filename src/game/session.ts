@@ -8,7 +8,7 @@ import { Input } from './input.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
 import { RemoteCar } from './remote.ts';
 import { SkidMarks } from './skid.ts';
-import { Sound } from './audio.ts';
+import { placeSound, Sound } from './audio.ts';
 import type { Stage } from './stage.ts';
 import { LapTracker } from './tracker.ts';
 import { CarView } from './view.ts';
@@ -173,8 +173,8 @@ export class RaceSession {
 
   private effects(speed: number) {
     const { car, sound } = this, loose = car.surface.kind === 'grass' || car.surface.kind === 'sand';
-    sound.engine('me', car.rpm, car.throttle > 0, 0.8);
-    sound.surface(car.grounded ? car.sliding : 0, Math.abs(speed), loose);
+    sound.engine('me', this.me.model, { rpm: car.rpm, throttle: car.throttle, gear: car.gear, speed, level: 0.8, far: 0, pan: 0, doppler: 1, sliding: false });
+    sound.tyres(car, car.velocity.length());
     if (car.impact > 1.5) { sound.hit(car.impact); this.rig.bump(car.impact); }
     car.impact = 0;
     across.set(1, 0, 0).applyQuaternion(this.rot);
@@ -185,10 +185,9 @@ export class RaceSession {
     const cam = this.stage.camera;
     cam.getWorldDirection(noseOf);
     for (const [slot, r] of this.remotes) {
-      const d = r.position.distanceTo(cam.position);
-      r.view.fadeTag(d);
-      const right = ((r.position.z - cam.position.z) * noseOf.x - (r.position.x - cam.position.x) * noseOf.z) / Math.max(1, d);
-      sound.engine(`r${slot}`, r.state?.rpm ?? 1000, r.state?.throttle ?? false, 0.55 / (1 + (d / 14) ** 2), Math.max(-0.9, Math.min(0.9, right)));
+      const at = placeSound(cam.position, noseOf, car.velocity, r.position, r.velocity), st = r.state;
+      r.view.fadeTag(at.far);
+      sound.engine(`r${slot}`, r.view.model, { ...at, rpm: st?.rpm ?? 1000, throttle: st?.throttle ? 1 : 0, gear: st?.gear ?? 1, speed: r.velocity.length(), sliding: st?.sliding ?? false });
     }
   }
 

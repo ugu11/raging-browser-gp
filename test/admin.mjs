@@ -52,11 +52,13 @@ try {
   await a.getByLabel('Power (hp)').fill('800');
   await a.getByLabel('Weight (kg)').fill('900');
   await a.getByLabel('Driven wheels').selectOption('AWD');
+  await a.getByLabel('Engine sound').selectOption('F6');
+  await a.getByLabel('Air intake').selectOption('turbo');
   await a.screenshot({ path: `${out}/admin.png` });
   await button(a, 'Save').click();
   await a.getByText('800 hp, 900 kg, AWD, 300 km/h').waitFor();
   await button(a, 'Edit Club Rocket').click(); // the form shows what was saved
-  assert.deepEqual([await a.getByLabel('Power (hp)').inputValue(), await a.getByLabel('Driven wheels').inputValue(), await a.getByLabel('Type').inputValue()], ['800', 'AWD', '']);
+  assert.deepEqual([await a.getByLabel('Power (hp)').inputValue(), await a.getByLabel('Driven wheels').inputValue(), await a.getByLabel('Type').inputValue(), await a.getByLabel('Engine sound').inputValue(), await a.getByLabel('Air intake').inputValue()], ['800', 'AWD', '', 'F6', 'turbo']);
   await button(a, 'Cancel').click();
   await button(a, 'Edit Club Ring').click();
   await a.getByLabel('Name').fill('Our Ring');
@@ -89,7 +91,7 @@ try {
   await p.locator('.mods li', { hasText: 'Our Ring' }).getByRole('button', { name: 'Select' }).click();
   await button(p, 'Drive').click();
   await p.waitForFunction(() => app.session);
-  assert.deepEqual(await p.evaluate(() => { const s = app.session.car.specs; return [s.mass, s.drive, Math.round(s.power / 745.7), app.session.track.spline.length > 1000]; }), [900, 'AWD', 800, true]);
+  assert.deepEqual(await p.evaluate(() => { const s = app.session.car.specs; return [s.mass, s.drive, Math.round(s.power / 745.7), app.session.track.spline.length > 1000, app.session.me.model.engine.layout, app.session.me.model.engine.aspiration]; }), [900, 'AWD', 800, true, 'flat', 'turbo']);
   console.log(`a player drives them without importing anything, ${direct.filter((s) => s === 200).length} files straight from the bucket`);
   if (process.env.EXPECT_DIRECT) assert.equal(direct.filter((s) => s === 200).length, Number(process.env.EXPECT_DIRECT));
 

@@ -85,13 +85,13 @@ export class Hud {
     this.$.revs!.style.transform = `scaleX(${f.toFixed(3)})`;
     this.$.revs!.classList.toggle('red', f > 0.92);
   }
-  slow(now: number, d: { lap: number; total: number; /** Seconds left in a timed race. */ left: number | null; /** How far along a rally stage, 0 to 1. */ stage: number | null; current: number | null; last?: number; best?: number; valid: boolean; lastValid: boolean; warnings: number; penalty: number; standings: Standing[]; online: boolean; net: string }) {
+  slow(now: number, d: { lap: number; total: number; /** Seconds left in a timed race. */ left: number | null; qualifying: boolean; /** How far along a rally stage, 0 to 1. */ stage: number | null; current: number | null; last?: number; best?: number; valid: boolean; lastValid: boolean; warnings: number; penalty: number; standings: Standing[]; online: boolean; net: string }) {
     if (now - this.last < 80) return;
     this.last = now;
     this.$.leftRow!.hidden = d.left === null;
     if (d.left !== null) this.set('left', countdown(d.left));
     this.$.lastRow!.hidden = this.$.bestRow!.hidden = d.stage !== null;
-    this.set('lapLabel', d.stage === null ? 'Lap' : 'Stage');
+    this.set('lapLabel', d.stage !== null ? 'Stage' : d.qualifying ? 'Qualifying lap' : 'Lap');
     this.set('lap', d.stage !== null ? `${Math.floor(Math.min(1, Math.max(0, d.stage)) * 100)}%` : d.total ? `${Math.min(d.lap, d.total)} / ${d.total}` : String(d.lap));
     this.set('now', clock(d.current).slice(0, -2));
     this.set('last', clock(d.last));

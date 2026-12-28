@@ -14,7 +14,9 @@ export type Mode = 'laps' | 'endurance' | 'rally';
 export const MODES: readonly Mode[] = ['laps', 'endurance', 'rally'];
 /** The longest endurance race, in minutes. */
 export const MAX_MINUTES = 24 * 60;
-export interface Format { mode: Mode; laps: number; minutes: number }
+export const MAX_QUALIFYING = 10;
+/** `qualifying` is a number of laps, 0 for none. Rally stages have none. */
+export interface Format { mode: Mode; laps: number; minutes: number; qualifying: number }
 
 export interface CarChoice { key: string; name: string; skin?: string }
 export interface TrackChoice { key: string; layout: string; name: string }
@@ -30,6 +32,8 @@ export interface Player {
   loading: number;
   /** in the current race */
   racing: boolean;
+  /** Fastest valid lap of the current race or qualifying, in seconds. */
+  best: number | null;
 }
 /** `time` includes the penalty. `bestLap` is null when no lap counted. */
 export interface Result { id: string; name: string; car: string; time: number | null; bestLap: number | null; laps: number; penalty: number }
@@ -37,7 +41,14 @@ export interface LobbyState {
   code: string;
   hostId: string;
   hasPassword: boolean;
-  phase: 'lobby' | 'race' | 'results';
+  /** `grid` is the pause between qualifying and the race; `results` then holds the qualifying times. */
+  phase: 'lobby' | 'race' | 'grid' | 'results';
+  /** The cars on track are qualifying. */
+  qualifying: boolean;
+  /** Goes up every time cars go out on track. */
+  heat: number;
+  /** Everyone's id in starting order. */
+  grid: string[];
   settings: Settings;
   players: Player[];
   /** server time in ms at which the lights go out */

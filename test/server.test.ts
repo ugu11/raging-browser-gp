@@ -126,6 +126,45 @@ describe('private lobbies', () => {
     b.send({ t: 'lap', laps: 1, best: 190, total: 190, finished: true });
     expect(a.state.results.map((r) => r.time)).toEqual([190, 200]);
   });
+  it('qualifies, lines the grid up by best lap, then races', () => {
+    const { m, a, b, code } = pair(), ids = () => a.state.grid.map((id) => a.state.players.find((p) => p.id === id)!.name);
+    const races = () => a.state.heat;
+    a.send({ t: 'settings', settings: { ...a.state.settings, qualifying: 2 } });
+    b.send({ t: 'ready', ready: true });
+    a.send({ t: 'start' });
+    expect(a.state).toMatchObject({ phase: 'race', qualifying: true, heat: 1 });
+    b.send({ t: 'lap', laps: 1, best: 58, total: 58, finished: false });
+    expect(a.state.players.map((p) => p.best)).toEqual([null, 58]);
+    a.send({ t: 'lap', laps: 2, best: 60, total: 121, finished: true, penalty: 5 });
+    b.send({ t: 'lap', laps: 2, best: 58, total: 130, finished: true });
+    expect(a.state).toMatchObject({ phase: 'grid', qualifying: false });
+    expect(a.state.results.map((r) => [r.name, r.bestLap, r.penalty])).toEqual([['Ana 2', 58, 0], ['Ana', 60, 0]]);
+    expect(ids()).toEqual(['Ana 2', 'Ana']);
+    const c = client(m);
+    c.send({ t: 'join', code, name: 'Cy', car });
+    expect(ids()).toEqual(['Ana 2', 'Ana', 'Cy']);
+    for (const x of [a, b]) x.send({ t: 'loading', value: 1 });
+    b.send({ t: 'start' }); a.send({ t: 'start' });
+    expect(races()).toBe(1); // only the host starts, and not while someone is still loading
+    c.send({ t: 'loading', value: 1 });
+    b.send({ t: 'car', car: { key: 'f'.repeat(64), name: 'Faster' } });
+    expect(ids()).toEqual(['Ana', 'Ana 2', 'Cy']); // gave up pole
+    for (const x of [a, b, c]) x.send({ t: 'loading', value: 1 });
+    a.send({ t: 'start' });
+    expect(a.state).toMatchObject({ phase: 'race', qualifying: false, heat: 2 });
+    expect(a.state.players.map((p) => p.best)).toEqual([null, null, null]);
+    for (const x of [a, b, c]) x.send({ t: 'lap', laps: 3, best: 60, total: 190, finished: true });
+    expect(a.state.phase).toBe('results');
+    a.send({ t: 'back' });
+    expect(ids()).toEqual(['Ana', 'Ana 2', 'Cy']);
+  });
+  it('has no qualifying for rally stages', () => {
+    const { a, b } = pair();
+    a.send({ t: 'settings', settings: { ...a.state.settings, mode: 'rally', qualifying: 3 } });
+    b.send({ t: 'ready', ready: true });
+    a.send({ t: 'start' });
+    expect(a.state.qualifying).toBe(false);
+  });
   it('ignores malformed input', () => {
     const { a } = pair();
     for (const bad of ['', 'null', '[]', '{"t":"settings"}', '{"t":"car","car":{"key":"../../etc"}}', '{"t":"lap","laps":"x"}']) a.send(bad as never);

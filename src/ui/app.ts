@@ -52,6 +52,9 @@ export class App {
   private carRequest = 0;
   private loadingRace = false;
   private reported = -1;
+  /** One at a time: the race can be called while a slow computer is still loading for qualifying. */
+  private starting = Promise.resolve();
+  private heat = -1;
 
   constructor(canvas: HTMLCanvasElement, render: () => void) {
     this.render = render;
@@ -231,7 +234,7 @@ export class App {
   }
 
   // Driving -------------------------------------------------------------------------------------
-  private async prepare(drivers: { slot: number; name: string; car: CarChoice; me: boolean }[], choice: TrackChoice): Promise<{ track: Track; drivers: Driver[] }> {
+  private async prepare(drivers: { slot: number; place: number; name: string; car: CarChoice; me: boolean }[], choice: TrackChoice): Promise<{ track: Track; drivers: Driver[] }> {
     const step = (text: string, f: number) => { this.busy = { text, f }; this.changed(); };
     step('Loading track', 0);
     const id = `${choice.key}|${choice.layout}`;
@@ -246,14 +249,14 @@ export class App {
     for (const d of drivers) {
       // One broken car mod should not stop everyone from racing.
       const model = await this.model(d.car).catch((e) => { console.warn(e); return this.model(DEFAULTS.car); });
-      ready.push({ slot: d.slot, name: d.name, me: d.me, model });
+      ready.push({ slot: d.slot, place: d.place, name: d.name, me: d.me, model });
       await breathe();
     }
     step('Warming up', 0.95);
     await breathe();
     return { track: this.track.value, drivers: ready };
   }
-  private async enter(make: (p: { track: Track; drivers: Driver[] }) => RaceSession, drivers: { slot: number; name: string; car: CarChoice; me: boolean }[], choice: TrackChoice): Promise<boolean> {
+  private async enter(make: (p: { track: Track; drivers: Driver[] }) => RaceSession, drivers: { slot: number; place: number; name: string; car: CarChoice; me: boolean }[], choice: TrackChoice): Promise<boolean> {
     if (this.loadingRace) return false;
     this.endSession();
     this.dialog = null;
@@ -279,7 +282,7 @@ export class App {
   async practice() {
     await this.loadCatalog(2000);
     const { car, track, volume } = this.saved;
-    return this.enter(({ track: t, drivers }) => new RaceSession(this.stage, t, drivers, null, null, volume, () => this.open('menu')), [{ slot: 0, name: 'You', car, me: true }], track);
+    return this.enter(({ track: t, drivers }) => new RaceSession(this.stage, t, drivers, null, null, volume, () => this.open('menu')), [{ slot: 0, place: 0, name: 'You', car, me: true }], track);
   }
   private endSession() {
     this.session?.dispose();
@@ -312,7 +315,7 @@ export class App {
         history.replaceState(null, '', `#${net.code}`);
         if (this.lobby?.hostId === net.id && this.lobby.phase === 'lobby' && this.lobby.players.length === 1) this.setLobby({ track: this.saved.track });
       },
-      race: () => void this.startOnline(net),
+      race: () => { this.starting = this.starting.then(() => this.startOnline(net)); },
       car: (slot, s) => this.session?.receive(slot, s),
       reconnecting: (on) => { this.reconnecting = on; this.changed(); },
       error: (code, message) => {
@@ -351,8 +354,9 @@ export class App {
     // Everyone should race with the figures the server has now.
     await this.loadCatalog(4000);
     const s = this.lobby, id = net.id;
-    if (net !== this.net || s?.phase !== 'race') return;
-    const racers = s.players.filter((p) => p.racing).map((p) => ({ slot: p.slot, name: p.name, car: p.car, me: p.id === id }));
+    if (net !== this.net || s?.phase !== 'race' || (this.session && this.heat === s.heat)) return;
+    this.heat = s.heat;
+    const racers = s.players.filter((p) => p.racing).map((p) => ({ slot: p.slot, place: s.grid?.indexOf(p.id) ?? p.slot, name: p.name, car: p.car, me: p.id === id }));
     if (!racers.some((r) => r.me)) return;
     const ok = await this.enter(({ track, drivers }) => new RaceSession(this.stage, track, drivers, s.settings, {
       now: () => net.now(),
@@ -362,11 +366,13 @@ export class App {
       collisions: s.settings.collisions,
       limits: s.settings.limits !== false,
       offline: (slot) => this.lobby?.players.find((p) => p.slot === slot)?.connected === false,
+      qualifying: s.qualifying === true,
+      best: (slot) => this.lobby?.players.find((p) => p.slot === slot)?.best ?? null,
       status: () => `${Math.round(net.rtt)} ms`,
     }, this.saved.volume, () => this.open('menu')), racers, s.settings.track);
     if (!ok) { this.leaveLobby(); return; }
-    // The race may have been called off while we were loading.
-    if (this.lobby?.phase !== 'race') this.endSession();
+    // The race may have been called off while we were loading, or this was qualifying and the race is next.
+    if (this.lobby?.phase !== 'race' || this.lobby.heat !== s.heat) this.endSession();
     else net.send({ t: 'gridded' });
     this.changed();
   }

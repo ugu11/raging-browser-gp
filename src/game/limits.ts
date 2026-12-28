@@ -94,7 +94,8 @@ export class TrackLimits {
     } else this.outFor = 0;
     this.slowest = Math.min(this.slowest, speed);
 
-    const lap = tracker.update(car.position, car.heading, speed, grounded && !off && !this.away, time);
+    const { timed } = tracker, lap = tracker.update(car.position, car.heading, speed, grounded && !off && !this.away, time);
+    if (!timed && tracker.timed && this.away && this.rule !== 'off') tracker.invalidate();
     if (lap !== null && this.away) {
       if (tracker.finished) this.judge();
       else if (this.rule !== 'off') tracker.invalidate(); // a lap begun off the track is no better than the one it ended
@@ -118,7 +119,7 @@ export class TrackLimits {
     this.away = true;
     this.pushed = this.sinceTouch < PUSHED + GRACE;
     if (this.rule === 'off') return;
-    if (this.tracker.lapValid) this.note = 'Off track. Lap invalid';
+    if (this.tracker.lapValid && this.tracker.timed) this.note = 'Off track. Lap invalid';
     this.tracker.invalidate();
   }
   private judge() {

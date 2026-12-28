@@ -65,6 +65,8 @@ The host picks one of three types of race in the lobby:
 
 On a point-to-point road, a race of any type is one run to the end, so use a circuit for the first two. On a circuit, a rally stage is one lap.
 
+For laps and endurance the host can add **qualifying**, 1 to 10 laps. Everyone drives at the same time, without contact or slipstream, and gets a run-up so that the first lap is a flying one too. Your fastest valid lap decides where you start; without one you start behind those who have one. The host then starts the race. Changing your car in between puts you at the back.
+
 ### Track limits
 
 Keep at least one wheel on the road or kerb. With all four off, the lap no longer counts as your best. In a race you get three warnings, then 5 seconds are added each time. You are not warned if another car touched you just before, if you reset with R, or if you lost a third of your speed without cutting the corner. A long shortcut does not count at all: press R to go back to where you left the track. The host can turn track limits off in the lobby.

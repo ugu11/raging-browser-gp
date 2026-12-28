@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { MAX_PLAYERS, RALLY_GAP, type Mode, type Result } from '../../shared/protocol.ts';
+import { MAX_PLAYERS, MAX_QUALIFYING, RALLY_GAP, type Mode, type Result } from '../../shared/protocol.ts';
 import { isBuiltin } from '../builtin.ts';
 import { clock } from '../game/hud.ts';
 import type { Quality } from '../game/stage.ts';
@@ -112,7 +112,7 @@ function Stepper({ host, value, less, more, names, set }: { host: boolean; value
 
 function Lobby({ app }: P) {
   const l = app.lobby!, me = app.self, host = app.isHost, sync = app.sync!, limits = l.settings.limits !== false;
-  const { laps, minutes } = l.settings, race = RACES.find(([m]) => m === l.settings.mode) ?? RACES[0]!, [mode] = race;
+  const { laps, minutes, qualifying = 0 } = l.settings, race = RACES.find(([m]) => m === l.settings.mode) ?? RACES[0]!, [mode] = race;
   const [copied, setCopied] = useState(false);
   const link = `${location.origin}/#${l.code}`;
   const waiting = l.players.filter((p) => p.id !== l.hostId && !p.ready && p.connected).length;
@@ -121,6 +121,7 @@ function Lobby({ app }: P) {
     catch { app.say(`Share this link: ${link}`); } // clipboard needs https
   };
   if (l.phase === 'results') return <Results app={app} />;
+  if (l.phase === 'grid') return <Grid app={app} />;
   return <>
     <div class="invite"><div><span>Lobby code</span><b>{l.code}</b></div><button onClick={copy}>{copied ? 'Link copied' : 'Copy invite link'}</button></div>
     <h2>Drivers <span>{l.players.length} of {MAX_PLAYERS}</span></h2>
@@ -137,6 +138,7 @@ function Lobby({ app }: P) {
     <div class="options">
       {mode === 'laps' && <><span>Laps</span><Stepper host={host} value={String(laps)} names={['Fewer laps', 'More laps']} less={laps > 1 ? laps - 1 : undefined} more={laps < 99 ? laps + 1 : undefined} set={(laps) => app.setLobby({ laps })} /></>}
       {mode === 'endurance' && <><span>Length</span><Stepper host={host} value={duration(minutes)} names={['Shorter race', 'Longer race']} less={TIMES.findLast((t) => t < minutes)} more={TIMES.find((t) => t > minutes)} set={(minutes) => app.setLobby({ minutes })} /></>}
+      {mode !== 'rally' && <><span>Qualifying</span><Stepper host={host} value={qualifying ? `${qualifying} ${qualifying === 1 ? 'lap' : 'laps'}` : 'Off'} names={['Fewer qualifying laps', 'More qualifying laps']} less={qualifying > 0 ? qualifying - 1 : undefined} more={qualifying < MAX_QUALIFYING ? qualifying + 1 : undefined} set={(qualifying) => app.setLobby({ qualifying })} /></>}
       {mode !== 'rally' && <><span>Car contact</span>
       {host ? <button class="switch" role="switch" aria-checked={l.settings.collisions} onClick={() => app.setLobby({ collisions: !l.settings.collisions })}>{l.settings.collisions ? 'On' : 'Off'}</button> : <b>{l.settings.collisions ? 'On' : 'Off'}</b>}</>}
       <span>Track limits</span>
@@ -144,8 +146,25 @@ function Lobby({ app }: P) {
     </div>
     {sync.uploading && <p class="hint">Sending your mod to the lobby</p>}
     {l.phase === 'race' ? <p class="hint">A race is under way. You can join the next one.</p> : host
-      ? <button class="primary wide" disabled={waiting > 0 || !sync.ready} onClick={() => app.net!.send({ t: 'start' })}>{waiting ? `Waiting for ${waiting} driver${waiting > 1 ? 's' : ''}` : 'Start race'}</button>
+      ? <button class="primary wide" disabled={waiting > 0 || !sync.ready} onClick={() => app.net!.send({ t: 'start' })}>{waiting ? `Waiting for ${waiting} driver${waiting > 1 ? 's' : ''}` : qualifying && mode !== 'rally' ? 'Start qualifying' : 'Start race'}</button>
       : <button class={`wide ${me?.ready ? '' : 'primary'}`} disabled={!sync.ready} onClick={() => app.net!.send({ t: 'ready', ready: !me?.ready })}>{!sync.ready ? `Getting mods ${Math.round(sync.progress * 100)}%` : me?.ready ? 'Not ready after all' : 'Ready'}</button>}
+    <button class="link" onClick={() => app.leaveLobby()}>Leave lobby</button>
+  </>;
+}
+
+/** Between qualifying and the race: who starts where. */
+function Grid({ app }: P) {
+  const l = app.lobby!, pole = l.results[0]?.bestLap, waiting = l.players.some((p) => p.connected && p.loading < 1);
+  return <>
+    <h2>Starting grid <span>{l.settings.track.name}</span></h2>
+    <ol class="results">{l.grid.map((id, i) => {
+      const p = l.players.find((x) => x.id === id)!, best = l.results.find((r) => r.id === id)?.bestLap ?? null;
+      return <li key={id} class={id === app.net?.id ? 'me' : ''}><i>{i + 1}</i><div><b>{p.name}</b><span>{p.car.name}</span></div>
+        <div class="times"><b>{best === null ? 'No time' : clock(best)}</b>{best !== null && pole && best > pole && <span>+{(best - pole).toFixed(3)}</span>}</div></li>;
+    })}</ol>
+    <p class="hint">Changing your car now puts you at the back.</p>
+    {app.isHost ? <><button class="primary wide" disabled={waiting} onClick={() => app.net!.send({ t: 'start' })}>{waiting ? 'Waiting for mods' : 'Start race'}</button>
+      <button class="wide" onClick={() => app.net!.send({ t: 'back' })}>Back to lobby</button></> : <p class="hint">Waiting for the host to start the race</p>}
     <button class="link" onClick={() => app.leaveLobby()}>Leave lobby</button>
   </>;
 }

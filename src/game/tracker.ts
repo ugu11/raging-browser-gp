@@ -15,6 +15,8 @@ export class LapTracker {
   lapValid = true;
   lapStart = 0;
   finished = false;
+  /** False on the run-up to a flying lap: the clock starts at the line. */
+  timed = true;
   wrongWay = false;
   /** Too far from the course for progress to count. */
   lost = false;
@@ -41,9 +43,10 @@ export class LapTracker {
   private owed = 0;
 
   /** `totalLaps` 0 means unlimited practice. */
-  constructor(track: Track, spawn: Spawn, totalLaps: number, timeLimit = 0) {
+  constructor(track: Track, spawn: Spawn, totalLaps: number, timeLimit = 0, flying = false) {
     this.track = track;
     this.timeLimit = timeLimit;
+    this.timed = !flying || (!!track.spline && !track.spline.closed);
     this.totalLaps = track.spline && !track.spline.closed ? 1 : totalLaps;
     this.safe = { position: spawn.position.clone(), heading: spawn.heading };
     this.last.copy(spawn.position);
@@ -75,6 +78,8 @@ export class LapTracker {
     return lap;
   }
 
+  /** The first time over the line on a flying start. */
+  private begin(time: number) { this.timed = this.lapValid = true; this.lapStart = time; }
   private complete(time: number) {
     const lap = time - this.lapStart;
     this.lapTimes.push(lap);
@@ -112,6 +117,7 @@ export class LapTracker {
     }
     if (near) { this.away = false; this.left = { s: this.s, travel: this.travel }; }
     this.progress = this.travel / line.length;
+    if (!this.timed && this.travel >= 0) this.begin(this.lastTime + (time - this.lastTime) * (delta > 0 ? Math.min(1, Math.max(0, -before / delta)) : 1));
     const goal = line.closed ? (this.laps + 1) * line.length : line.length - 3;
     if (this.travel < goal) return null;
     const part = delta > 0 ? (goal - before) / delta : 1;
@@ -132,6 +138,7 @@ export class LapTracker {
     const closing = this.nextGate === 0 && started;
     this.nextGate = (this.nextGate + 1) % n;
     this.sinceGate = 0;
+    if (!this.timed) this.begin(time);
     if (!closing) { this.progress = Math.max(this.progress, 1e-6); return null; }
     return this.complete(time);
   }

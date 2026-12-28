@@ -5,7 +5,7 @@ import type { Spawn, Track } from '../ac/track.ts';
 import { airAround, type Air } from './air.ts';
 import { CAMERAS, CameraRig } from './camera.ts';
 import { gapText, gapTo, Pace, stageGapText } from './gaps.ts';
-import { Hud, type Standing } from './hud.ts';
+import { clock, Hud, type Standing } from './hud.ts';
 import { Input } from './input.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
 import { RacingLine } from './racing-line.ts';
@@ -17,7 +17,8 @@ import { TrackLimits } from './limits.ts';
 import { LapTracker } from './tracker.ts';
 import { CarView } from './view.ts';
 
-export interface Driver { slot: number; name: string; model: CarModel; me: boolean }
+/** `place` is the position on the grid, counting from 0. */
+export interface Driver { slot: number; place: number; name: string; model: CarModel; me: boolean }
 export interface OnlineLink {
   now(): number;
   sendState(b: ArrayBuffer): void;
@@ -26,10 +27,22 @@ export interface OnlineLink {
   collisions: boolean;
   limits: boolean;
   offline(slot: number): boolean;
+  qualifying: boolean;
+  /** Another driver's fastest valid lap so far. */
+  best(slot: number): number | null;
   status(): string;
 }
 const COAST: Controls = { throttle: 0, brake: 0.35, steer: 0, handbrake: false };
 const across = new THREE.Vector3(), contact = new THREE.Vector3(), noseOf = new THREE.Vector3();
+
+/** Best lap first, then those without one in road order. */
+const quick = (best: number | null | undefined, progress: number) => (best == null ? progress - 1e6 : -best);
+/** Where a car starts its qualifying: far enough before the line to cross it at speed, or else where everyone has the same way to go. */
+export function runUp({ spline, startS, spawns }: Track, i: number): Spawn {
+  if (!spline?.closed) return spawns[0]!;
+  const p = spline.sample(startS - Math.min(500, spline.length / 4) - i * Math.min(10, spline.length / 60));
+  return { position: new THREE.Vector3(p.x, p.y, p.z), heading: p.heading };
+}
 
 /** One stint on track, alone or online. */
 export class RaceSession {
@@ -60,6 +73,9 @@ export class RaceSession {
   private lodTimer = 0;
   private started = false;
   private rally: boolean;
+  private qualifying: boolean;
+  /** Against the clock: cars pass through each other and leave no slipstream. */
+  private alone: boolean;
   /** Seconds after the first car that this one sets off. Only on rally stages. */
   private delay = 0;
   /** When the race began, on the clock all browsers share, in ms. */
@@ -73,18 +89,20 @@ export class RaceSession {
   constructor(stage: Stage, track: Track, drivers: Driver[], format: Format | null, link: OnlineLink | null, volume: number, onMenu: () => void) {
     this.stage = stage; this.track = track; this.link = link;
     this.me = drivers.find((d) => d.me)!;
-    // Grid order follows lobby slots, without gaps.
-    const grid = [...drivers].sort((a, b) => a.slot - b.slot);
-    const spawnOf = (d: Driver) => track.spawns[grid.indexOf(d) % track.spawns.length]!;
-    this.rally = format?.mode === 'rally';
+    const grid = [...drivers].sort((a, b) => a.place - b.place); // without gaps
+    this.qualifying = !!link?.qualifying;
+    this.rally = !this.qualifying && format?.mode === 'rally';
+    this.alone = this.qualifying || this.rally;
+    const spawnOf = (d: Driver) => { const i = grid.indexOf(d); return this.qualifying ? runUp(track, i) : track.spawns[i % track.spawns.length]!; };
     const delayOf = (d: Driver) => (this.rally ? grid.indexOf(d) * RALLY_GAP : 0);
     this.delay = delayOf(this.me);
     const spawn = spawnOf(this.me);
     this.car = new CarPhysics(this.me.model.shape, this.me.model.specs, track.collider);
     this.car.place(spawn.position, spawn.heading);
     this.view = new CarView(this.me.model);
-    this.tracker = new LapTracker(track, this.rally ? track.spawns[0]! : spawn, !format || format.mode === 'endurance' ? 0 : this.rally ? 1 : format.laps, format?.mode === 'endurance' ? format.minutes * 60 : 0);
-    this.limits = new TrackLimits(track, this.tracker, !link ? 'lap' : link.limits ? 'race' : 'off');
+    if (this.qualifying) this.tracker = new LapTracker(track, spawn, format!.qualifying, 0, true);
+    else this.tracker = new LapTracker(track, this.rally ? track.spawns[0]! : spawn, !format || format.mode === 'endurance' ? 0 : this.rally ? 1 : format.laps, format?.mode === 'endurance' ? format.minutes * 60 : 0);
+    this.limits = new TrackLimits(track, this.tracker, link?.limits === false ? 'off' : link && !this.qualifying ? 'race' : 'lap');
     stage.scene.add(track.group, this.view.root, this.skids.mesh);
     for (const d of drivers) {
       if (d.me) continue;
@@ -154,7 +172,7 @@ export class RaceSession {
       this.time = -left;
       this.tracker.start(0);
       this.hud.lights('go');
-      this.hud.note('');
+      this.hud.note(this.tracker.timed ? '' : 'The clock starts at the line', 5);
       this.sound.beep(true);
       setTimeout(() => this.hud.lights(null), 900);
     } else {
@@ -171,7 +189,7 @@ export class RaceSession {
 
     const controls = !this.started ? null : tracker.finished ? COAST : this.input.read();
     if (controls === COAST && Math.abs(car.forwardSpeed) < 1) car.velocity.set(0, 0, 0);
-    car.air = airAround(car, this.rally ? [] : [...this.remotes.values()].map((r) => r.ahead), this.air);
+    car.air = airAround(car, this.alone ? [] : [...this.remotes.values()].map((r) => r.ahead), this.air);
     this.accumulator = Math.min(this.accumulator + dt, 0.15);
     if (this.started && this.startedAt !== null && !tracker.finished) {
       // The race goes on while a browser is stuck or its tab is hidden, and so does its clock.
@@ -183,7 +201,7 @@ export class RaceSession {
       this.accumulator -= STEP;
       if (!controls) { car.step({ throttle: 0, brake: 0, steer: 0, handbrake: true }); continue; }
       car.step(controls === COAST && car.forwardSpeed < 2 ? { ...COAST, brake: 0, handbrake: true } : controls);
-      if (link?.collisions && !this.rally) {
+      if (link?.collisions && !this.alone) {
         contact.copy(car.velocity);
         for (const r of this.remotes.values()) collideCars(car, r.ahead, -this.accumulator); // this step is that long before `now`
         if (!contact.equals(car.velocity)) limits.touched();
@@ -214,17 +232,17 @@ export class RaceSession {
     if (this.started && this.startedAt !== null) this.pace.add(tracker.progress, (now - this.startedAt) / 1000 - this.delay - this.accumulator, tracker.finished);
     this.guide?.update(tracker.s, Math.max(0, speed));
     this.hud.frame(speed, car.rpm, car.specs.maxRpm, car.gear, this.air.tow);
-    const standings: Standing[] = [{ name: this.me.name, me: true, rank: !this.rally ? tracker.progress : this.started ? 0 : -1e6 - 1, x: this.pos.x, z: this.pos.z, done: tracker.finished, offline: false, gap: '' }];
+    const standings: Standing[] = [{ name: this.me.name, me: true, rank: this.qualifying ? quick(tracker.best, tracker.progress) : !this.rally ? tracker.progress : this.started ? 0 : -1e6 - 1, x: this.pos.x, z: this.pos.z, done: tracker.finished, offline: false, gap: '' }];
     for (const [slot, r] of this.remotes) {
-      const progress = r.state?.progress ?? -1, behind = this.rally ? gapTo(this.pace, r.pace, 1) : null;
+      const progress = r.state?.progress ?? -1, best = this.qualifying ? link!.best(slot) : null, behind = this.rally ? gapTo(this.pace, r.pace, 1) : null;
       standings.push({
         name: r.name, me: false, x: r.position.x, z: r.position.z, done: !!r.state?.done, offline: !!link?.offline(slot),
-        rank: !this.rally ? progress : behind === null ? progress - 1e6 : -behind, // last until there is a time to compare
-        gap: this.rally ? stageGapText(behind) : this.started ? gapText(this.pace, r.pace, tracker.totalLaps) : '',
+        rank: this.qualifying ? quick(best, progress) : !this.rally ? progress : behind === null ? progress - 1e6 : -behind, // last until there is a time to compare
+        gap: this.qualifying ? (best === null ? '' : clock(best)) : this.rally ? stageGapText(behind) : this.started ? gapText(this.pace, r.pace, tracker.totalLaps) : '',
       });
     }
     this.hud.slow(performance.now(), {
-      lap: tracker.finished ? tracker.laps : tracker.laps + 1, total: tracker.totalLaps, left: tracker.timeLimit ? tracker.timeLimit - this.time : null, stage: this.rally ? tracker.progress : null, current: this.started && !tracker.finished ? this.time - tracker.lapStart : null,
+      lap: tracker.finished ? tracker.laps : tracker.laps + 1, total: tracker.totalLaps, left: tracker.timeLimit ? tracker.timeLimit - this.time : null, qualifying: this.qualifying, stage: this.rally ? tracker.progress : null, current: this.started && tracker.timed && !tracker.finished ? this.time - tracker.lapStart : null,
       last: tracker.lapTimes.at(-1), best: tracker.best, valid: tracker.lapValid, lastValid: tracker.lapsValid.at(-1) !== false, warnings: limits.warnings, penalty: limits.penalty, standings, online: !!link, net: `${this.stage.fps} fps${link ? `  ${link.status()}` : ''}`,
     });
     if (this.started && !tracker.finished) {
@@ -237,7 +255,7 @@ export class RaceSession {
 
   private lapDone(lap: number) {
     const { tracker, link } = this, best = tracker.best;
-    if (tracker.finished) this.hud.note(link ? 'Finished. Waiting for the others' : 'Finished');
+    if (tracker.finished) this.hud.note(this.qualifying ? 'Qualifying done. Waiting for the others' : link ? 'Finished. Waiting for the others' : 'Finished');
     else if (lap === best && tracker.lapsValid.filter(Boolean).length > 1) this.hud.note('Best lap', 2.5);
     if (lap === best && tracker.lapsValid.at(-1) && link?.limits !== false) this.onBest?.(lap);
     link?.lap(tracker.laps, best, tracker.lapTimes.reduce((a, b) => a + b, 0), tracker.finished, this.limits.penalty);

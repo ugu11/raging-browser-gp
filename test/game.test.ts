@@ -6,6 +6,7 @@ import { loadTrack, type Track } from '../src/ac/track.ts';
 import { buildBuiltinCar, buildBuiltinTrack } from '../src/builtin.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from '../src/game/physics.ts';
 import { Spline } from '../src/ac/spline.ts';
+import { runUp } from '../src/game/session.ts';
 import { LapTracker } from '../src/game/tracker.ts';
 import { autopilot, gpu, limits, type Model } from './helpers.ts';
 
@@ -117,6 +118,19 @@ describe('racing', () => {
     for (let t = 0; t < 200 && !laps.finished; t += 0.05) { const p = line.sample(from + (line.length * t) / 40); laps.update(at.set(p.x, p.y, p.z), p.heading, 50, true, t); }
     expect([laps.laps, laps.progress]).toEqual([3, 3]);
     expect(laps.lapTimes.reduce((a, b) => a + b, 0)).toBeGreaterThan(120);
+  });
+  it('times a flying lap from the line', () => {
+    const line = track.spline!, from = runUp(track, 3), at = new THREE.Vector3(), laps = new LapTracker(track, from, 2, 0, true), s0 = laps.s;
+    laps.start(0);
+    laps.invalidate(); // on the run-up, which costs nothing
+    let t = 0;
+    for (; t < 200 && !laps.finished; t += 0.05) {
+      const p = line.sample(s0 + 50 * t);
+      laps.update(at.set(p.x, p.y, p.z), p.heading, 50, true, t);
+      if (t < 5) expect(laps.timed).toBe(false);
+    }
+    expect(laps.lapsValid).toEqual([true, true]);
+    for (const l of laps.lapTimes) expect(l).toBeCloseTo(line.length / 50, 1);
   });
   it('runs a point-to-point stage once, from the first slot to the end', () => {
     const { x, y, z, left, right, ...rest } = track.spline!.line, half = (v: Float32Array) => v.slice(0, v.length >> 1);

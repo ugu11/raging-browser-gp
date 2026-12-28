@@ -1,4 +1,4 @@
-// Races an endurance race and a rally stage with two browsers each. Run `npm run build` first.
+// Drives an endurance race, a rally stage and qualifying with two browsers each. Run `npm run build` first.
 // Name one of them to run only that: node test/modes.mjs rally
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync } from 'node:fs';
@@ -31,7 +31,7 @@ const lobby = async (type) => {
   await b.locator('b', { hasText: new RegExp(`^${type}$`) }).waitFor();
   return [a, b];
 };
-const go = async (a, b) => { await button(b, 'Ready').click(); await button(a, 'Start race').click(); await Promise.all([a, b].map((p) => p.waitForFunction(() => app.session && app.lobby.startAt))); };
+const go = async (a, b, start = 'Start race') => { await button(b, 'Ready').click(); await button(a, start).click(); await Promise.all([a, b].map((p) => p.waitForFunction(() => app.session && app.lobby.startAt))); };
 /** Slides the car along the course at a set speed as soon as it may go. */
 const slide = (p, metres) => p.evaluate((metres) => {
   const s = app.session, line = s.track.spline, real = s.car.step.bind(s.car);
@@ -87,6 +87,32 @@ const races = {
     assert.deepEqual(r.names, ['Bo', 'Ana']);
     assert.match(r.times[1], /^\+\d+\.\d{3}$/);
     console.log('rally: the fastest wins, whoever set off first', r.times.join(', '));
+  },
+  async qualifying() {
+    const [a, b] = await lobby('Laps');
+    await button(a, 'Fewer laps').click();
+    await button(a, 'Fewer laps').click();
+    await button(a, 'More qualifying laps').click();
+    await b.locator('.options b', { hasText: /^1 lap$/ }).waitFor();
+    await a.screenshot({ path: `${out}/qualifying-lobby.png` });
+    await go(a, b, 'Start qualifying');
+    await Promise.all([slide(a, 0.8), slide(b, 1.1)]);
+    await a.getByText('Qualifying lap').waitFor();
+    await a.getByText('The clock starts at the line').waitFor();
+    await a.locator('.board li').first().filter({ hasText: /Bo.*0:\d\d\.\d{3}/ }).waitFor({ timeout: 60_000 });
+    await a.screenshot({ path: `${out}/qualifying.png` });
+    await Promise.all([a, b].map((p) => p.getByRole('heading', { name: /Starting grid/ }).waitFor({ timeout: 60_000 })));
+    await a.screenshot({ path: `${out}/qualifying-grid.png` });
+    assert.deepEqual(await a.locator('.results li > div:first-of-type b').allTextContents(), ['Bo', 'Ana']);
+    await button(a, 'Start race').click();
+    await Promise.all([a, b].map((p) => p.waitForFunction(() => app.session && app.lobby.startAt)));
+    // Pole is the first slot, and everyone agrees on it.
+    const slot = (p) => p.evaluate(() => { const s = app.session, near = (v) => s.track.spawns.findIndex((q) => Math.hypot(q.position.x - v.x, q.position.z - v.z) < 2); return [near(s.car.position), near([...s.remotes.values()][0].position)]; });
+    assert.deepEqual([await slot(a), await slot(b)], [[1, 0], [0, 1]]);
+    await Promise.all([slide(a, 1.1), slide(b, 0.9)]);
+    const r = await results(a, b);
+    assert.deepEqual(r.names, ['Ana', 'Bo']);
+    console.log('qualifying: the best lap starts first, then the race counts');
   },
 };
 try {

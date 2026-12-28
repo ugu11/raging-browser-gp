@@ -1,4 +1,5 @@
 import type { SourceFile } from './archive.ts';
+import { readBank, wavOf } from './bank.ts';
 import { readEngine } from './engine.ts';
 import { parseKn5, walk } from './kn5.ts';
 import { Pack, type CarSpecs, type Layout } from './pack.ts';
@@ -61,7 +62,7 @@ export async function importMods(files: SourceFile[], label: string, progress: (
     const id = root.dir.split('/').pop() || label.replace(/\.[^.]+$/, '');
     progress(`Reading ${id}`);
     const own = files.filter((f) => within(f.path, root.dir)).map((f) => ({ ...f, path: root.dir ? f.path.slice(root.dir.length + 1) : f.path }));
-    try { packs.push(await (root.kind === 'car' ? buildCar : buildTrack)(id, own)); }
+    try { packs.push(await (root.kind === 'car' ? buildCar(id, own, (m) => problems.push(`${id}: ${m}`)) : buildTrack(id, own))); }
     catch (e) { problems.push(`${id}: ${(e as Error).message}`); }
   }
   if (!packs.length && !problems.length) problems.push(`${label}: no car or track model (.kn5) found`);
@@ -85,6 +86,8 @@ class Files {
 const SKIN_BUDGET = 160 * 1024 * 1024, SOUND_BUDGET = 6 * 1024 * 1024;
 /** Plain engine recordings, optionally with the rpm they were made at. */
 export const RECORDING = /^sfx\/engine(?:_(\d{3,5}))?\.(?:wav|ogg|mp3)$/i;
+/** What is kept of a mod's sound bank: how its layers play, and its recordings. */
+export const BANK = 'sfx/bank.json', bankClip = (i: number) => `sfx/bank_${i}.wav`;
 
 /** AC names the main model after the folder; otherwise the biggest one that is not a LOD or helper wins. */
 export function mainCarModel<T extends { path: string; size: number }>(files: T[], id: string): T | undefined {
@@ -93,7 +96,15 @@ export function mainCarModel<T extends { path: string; size: number }>(files: T[
   return full.find((f) => f.path.toLowerCase() === `${id.toLowerCase()}.kn5`) ?? [...(full.length ? full : top)].sort((a, b) => b.size - a.size)[0];
 }
 
-async function buildCar(id: string, list: SourceFile[]): Promise<Pack> {
+/** The engine recordings out of the mod's sound bank, as plain files. The bank itself is far too big to send around. */
+async function engineSounds(id: string, files: Files): Promise<{ path: string; data: Uint8Array<ArrayBuffer> }[]> {
+  const banks = files.list.filter((f) => /^sfx\/[^/]+\.bank$/i.test(f.path)), bank = files.get(`sfx/${id}.bank`) ?? banks.sort((a, b) => b.size - a.size)[0];
+  if (!bank) return [];
+  const names = files.get('sfx/guids.txt'), { layers, clips } = readBank(await bytes(bank), names ? decodeText(await bytes(names)) : '', id);
+  return [{ path: BANK, data: new TextEncoder().encode(JSON.stringify(layers)) }, ...clips.map((c, i) => ({ path: bankClip(i), data: wavOf(c.data, c.rate) }))];
+}
+
+async function buildCar(id: string, list: SourceFile[], warn: (msg: string) => void): Promise<Pack> {
   const files = new Files(list);
   const main = mainCarModel(list, id);
   if (!main) throw new Error('no car model found');
@@ -112,7 +123,8 @@ async function buildCar(id: string, list: SourceFile[]): Promise<Pack> {
   }
   let quota = SOUND_BUDGET;
   for (const f of list.filter((f) => RECORDING.test(f.path)).sort((a, b) => a.path.localeCompare(b.path)).slice(0, 8)) if ((quota -= f.size) >= 0) keep.push(f);
-  return Pack.build({ kind: 'car', id, name: String(ui.name || id), author: ui.author ? String(ui.author) : undefined, skins, specs: await carSpecs(id, files, ui) }, await collect(keep));
+  const sounds = quota < SOUND_BUDGET ? [] : await engineSounds(id, files).catch((e: Error) => { warn(`its own engine sound could not be used (${e.message}), so the game makes one`); return []; });
+  return Pack.build({ kind: 'car', id, name: String(ui.name || id), author: ui.author ? String(ui.author) : undefined, skins, specs: await carSpecs(id, files, ui) }, [...await collect(keep), ...sounds]);
 }
 
 async function carSpecs(id: string, files: Files, ui: Record<string, any>): Promise<CarSpecs> {

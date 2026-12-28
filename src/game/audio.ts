@@ -1,6 +1,7 @@
 import { dice } from './sound/engine.ts';
 import { gravelLoop, howlLoop, KERB_LOOP_HZ, kerbLoop, scrapeLoop, squealLoop, tyreMix, type TyreState } from './sound/tyres.ts';
-import { aim, burst, decodeRecordings, EngineVoice, filterNode, gainNode, loopOf, type Heard, type Shared, type SoundCar } from './sound/voice.ts';
+import { aim, filterNode, gainNode, loopOf } from './sound/nodes.ts';
+import { burst, decodeSounds, EngineVoice, type Heard, type Ready, type Shared, type SoundCar } from './sound/voice.ts';
 
 interface Vec { x: number; y: number; z: number }
 /** The tyre, kerb and wall sounds, made once per page: it takes a quarter of a second. */
@@ -11,6 +12,7 @@ function loopsAt(rate: number) {
   const rand = dice(0.37);
   return (loops = { rate, noise: Float32Array.from({ length: rate * 3 }, () => rand() * 2 - 1), squeal: squealLoop(rate, rand), howl: howlLoop(rate, rand), kerb: kerbLoop(rate, rand), gravel: gravelLoop(rate, rand), scrape: scrapeLoop(rate, rand) });
 }
+const NONE: Ready = { loops: [], bank: null };
 const SOUND_SPEED = 343, AUDIBLE = 0.006;
 /** How a car at `at` reaches a listener who looks along `look`: loudness, stereo position and pitch. */
 export function placeSound(ear: Vec, look: Vec, earSpeed: Vec, at: Vec, speed: Vec) {
@@ -21,13 +23,13 @@ export function placeSound(ear: Vec, look: Vec, earSpeed: Vec, at: Vec, speed: V
 /** Straight up to 0.75, then bends so that nothing leaves -0.97..0.97. */
 export const softClip = (x: number) => { const a = Math.abs(x); return a < 0.75 ? x : Math.sign(x) * (0.75 + 0.22 * Math.tanh((a - 0.75) / 0.22)); };
 
-/** All sound, synthesised in the browser. No AudioWorklet: it does not exist on plain-http addresses such as a LAN game. */
+/** All sound: engines from the mod's recordings if it has any, everything else synthesised in the browser. No AudioWorklet: it does not exist on plain-http addresses such as a LAN game. */
 export class Sound {
   private ctx: BaseAudioContext;
   private out: GainNode;
   private shared: Shared;
   private voices = new Map<string, EngineVoice>();
-  private decoded = new Map<SoundCar, { rpm: number; buffer: AudioBuffer }[] | null>();
+  private decoded = new Map<SoundCar, Ready | null>();
   private axles: { scrub: GainNode; tone: BiquadFilterNode; squeal: GainNode; howl: GainNode; sources: AudioBufferSourceNode[]; pan: StereoPannerNode }[];
   private kerb: { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode };
   private grass: GainNode; private gravel: GainNode; private road: GainNode; private wind: GainNode; private scraping: GainNode;
@@ -81,11 +83,11 @@ export class Sound {
   }
   /** Decodes a mod's own engine recordings once; null until that is done, empty if none of them could be read. */
   private recordings(car: SoundCar) {
-    if (!car.recordings.length) return [];
+    if (!car.recordings.length && !car.bank) return NONE;
     const known = this.decoded.get(car);
     if (known !== undefined) return known;
     this.decoded.set(car, null);
-    void decodeRecordings(this.ctx, car).catch(() => []).then((r) => this.decoded.set(car, r));
+    void decodeSounds(this.ctx, car).catch(() => NONE).then((r) => this.decoded.set(car, r));
     return null;
   }
   get playing() { return this.voices.size; }

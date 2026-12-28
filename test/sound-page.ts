@@ -1,6 +1,7 @@
 // Runs inside the browser for sound.mjs: plays scenes through the real sound code into memory.
 import * as THREE from 'three';
 import { engineOf, ENGINES } from '../src/ac/engine.ts';
+import { readBank, wavOf } from '../src/ac/bank.ts';
 import type { CarSpecs } from '../src/ac/pack.ts';
 import { loadTrack } from '../src/ac/track.ts';
 import { buildBuiltinTrack } from '../src/builtin.ts';
@@ -8,6 +9,7 @@ import { placeSound, Sound } from '../src/game/audio.ts';
 import { CarPhysics, STEP } from '../src/game/physics.ts';
 import type { Heard, SoundCar } from '../src/game/sound/voice.ts';
 import { flat, shape } from './bench.ts';
+import { CLIPS, GUIDS, makeBank } from './make-bank.ts';
 import { autopilot, gpu, limits } from './helpers.ts';
 
 const RATE = 48000, FPS = 60;
@@ -21,11 +23,13 @@ const GARAGE: Record<string, CarSpecs> = {
 const carOf = (id: string, specs: CarSpecs): SoundCar => ({ specs, engine: engineOf(id, id, specs), recordings: [] });
 const still: Heard = { rpm: 1000, throttle: 0, speed: 0, gear: 1, level: 0.8, far: 0, pan: 0, doppler: 1, sliding: false };
 
-async function render(seconds: number, setup: (s: Sound, ctx: OfflineAudioContext) => (t: number) => void) {
+async function render(seconds: number, setup: (s: Sound, ctx: OfflineAudioContext) => (t: number) => void, wait = false) {
   const ctx = new OfflineAudioContext(2, Math.round(seconds * RATE), RATE), sound = new Sound(1, ctx), frame = setup(sound, ctx);
   const waits: Promise<void>[] = [];
   // Real frames arrive a little unevenly; so do these.
   for (let i = 0; i < seconds * FPS - 1; i++) { const t = (i + 0.3 * ((i * 7) % 5) / 5) / FPS; waits.push(ctx.suspend(t).then(() => { frame(t); void ctx.resume(); })); }
+  // Rendering runs faster than real time, decoding does not: let recordings arrive first.
+  for (let i = 0; wait && i < 500 && !sound.playing; i++) { frame(0); await new Promise((ok) => setTimeout(ok, 10)); }
   const began = performance.now(), b = await ctx.startRendering();
   await Promise.all(waits);
   const all = new Int16Array(b.length * 2), l = b.getChannelData(0), r = b.getChannelData(1);
@@ -115,4 +119,11 @@ const recorded = (rpm: number) => {
   return render(2, (s) => () => s.engine('me', car, { ...still, rpm, throttle: 1, speed: 30, gear: 3 }));
 };
 
-Object.assign(window, { scenes: { steady, sweep, lap, corner, crowd, flyby, recorded, garage: GARAGE, engines: ENGINES, silent: () => render(2, () => () => {}) } });
+/** A sound bank through the real reader and mixer. A real one can be passed in, base64, for a check by hand. */
+const banked = (rpm: number, throttle: number, raw?: string, guids = GUIDS, seconds = 2, to = rpm) => {
+  const { layers, clips } = readBank(raw ? Uint8Array.from(atob(raw), (c) => c.charCodeAt(0)) : makeBank(CLIPS), guids, 'mod');
+  const car: SoundCar = { ...carOf('bank', GARAGE.v8!), bank: { layers, clips: clips.map((c) => wavOf(c.data, c.rate).buffer) } };
+  return render(seconds, (s) => (t) => s.engine('me', car, { ...still, rpm: rpm + (to - rpm) * Math.min(1, t / seconds), throttle, speed: 30, gear: 3 }), true);
+};
+
+Object.assign(window, { scenes: { steady, sweep, lap, corner, crowd, flyby, recorded, banked, garage: GARAGE, engines: ENGINES, silent: () => render(2, () => () => {}) } });

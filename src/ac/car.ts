@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { engineOf, type Engine } from './engine.ts';
-import { mainCarModel, RECORDING } from './import.ts';
+import { checkLayers, type Layer } from './bank.ts';
+import { BANK, bankClip, mainCarModel, RECORDING } from './import.ts';
 import { parseKn5, type Kn5Node } from './kn5.ts';
 import { buildMaterial, isHiddenMaterial, TextureBank, type GpuSupport, type TextureLimits } from './materials.ts';
 import { MeshBatch } from './merge.ts';
@@ -30,6 +31,7 @@ export interface CarModel {
   shape: CarShape; specs: CarSpecs; engine: Engine;
   /** Engine sound files the mod brought along. */
   recordings: { rpm: number; data: ArrayBuffer }[];
+  bank?: { layers: (Layer & { clip: number })[]; clips: ArrayBuffer[] };
   instance(): CarInstance; dispose(): void;
 }
 
@@ -109,9 +111,12 @@ export async function loadCar(pack: Pack, skin: string | undefined, gpu: GpuSupp
   };
 
   const recordings = await Promise.all(pack.paths.filter((p) => RECORDING.test(p)).slice(0, 8).map(async (p) => ({ rpm: Number(RECORDING.exec(p)![1] ?? 0), data: (await pack.read(p))! })));
+  const clips: ArrayBuffer[] = [], plan = await pack.read(BANK);
+  if (plan) for (let i = 0, d; i < 64 && (d = await pack.read(bankClip(i))); i++) clips.push(d);
+  const layers = plan ? checkLayers(plan, clips.length) : [];
 
   return {
-    shape, specs, engine: engineOf(pack.manifest.id, pack.manifest.name, specs), recordings,
+    shape, specs, engine: engineOf(pack.manifest.id, pack.manifest.name, specs), recordings, ...(layers.length && { bank: { layers, clips } }),
     instance() {
       const root = new THREE.Group(), bodyGroup = new THREE.Group(), inner = new THREE.Group();
       const meshes = (list: Part[], to: THREE.Object3D) => {

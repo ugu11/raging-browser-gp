@@ -122,5 +122,11 @@ try {
     console.log(`recording at ${rpm} rpm: ${rpm / 10} Hz +${line(s, rpm / 10).toFixed(0)} dB, level ${db(rms(tail(r))).toFixed(1)} dB`);
     assert.ok(line(s, rpm / 10) > 20);
   }
+  // The test bank plays a tenth of the rpm off the throttle and a fifth on it.
+  for (const [rpm, throttle] of [[2000, 0], [2000, 1], [3500, 1], [6500, 0], [6500, 1]]) {
+    const r = await scene('banked', rpm, throttle), s = spectrum(r.mono.subarray(r.rate), r.rate), hz = rpm / (throttle ? 5 : 10);
+    console.log(`sound bank at ${rpm} rpm, throttle ${throttle}: ${hz} Hz +${line(s, hz).toFixed(0)} dB, level ${db(rms(tail(r))).toFixed(1)} dB`);
+    assert.ok(line(s, hz) > 20 && r.peak < 0.98);
+  }
   console.log('PASS');
 } finally { await browser.close(); }

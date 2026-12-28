@@ -1,3 +1,5 @@
+import { checkLayers, layerGain, readBank } from '../src/ac/bank.ts';
+import { CLIPS, GUIDS, makeBank } from './make-bank.ts';
 import { zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { openArchive } from '../src/ac/archive.ts';
@@ -67,6 +69,55 @@ describe('engine of a mod', () => {
     const { packs: [p] } = await importMods(await openArchive(f), 'c.zip', () => {});
     expect(p!.manifest.specs!.engine).toEqual({ cylinders: 10, layout: 'V', aspiration: 'na', idle: 1200 });
     expect(p!.paths).toEqual(['c.kn5', 'sfx/engine_2000.wav', 'sfx/engine_4000.ogg']);
+  });
+});
+
+describe('sound banks of car mods', () => {
+  const read = (o = {}) => readBank(makeBank(CLIPS, o), GUIDS, 'mod');
+  it('finds the engine recordings and how they play', () => {
+    const { layers, clips } = read();
+    expect(clips.map((c) => [c.name, c.rate, c.data.length])).toEqual([0, 1, 2, 3].map((i) => [`clip${i}`, 24000, 24000]));
+    expect(layers.map((l) => [l.clip, l.rpm, l.from, l.to])).toEqual([[0, 2500, 0, 4000], [1, 5000, 3000, 20000], [2, 2500, 0, 4000], [3, 5000, 3000, 20000]]);
+    const loud = (rpm: number, throttle: number) => layers.map((l) => +layerGain(l, rpm, throttle).toFixed(2));
+    expect(loud(2000, 0)).toEqual([1, 0, 0, 0]);
+    expect(loud(2000, 1)).toEqual([0, 0, 1, 0]);
+    expect(loud(3500, 1)).toEqual([0, 0, 0.71, 0.71]);
+    expect(loud(7000, 1)).toEqual([0, 0, 0, 1]);
+    // Without names the event with the most recordings is it.
+    expect(readBank(makeBank(CLIPS), '', 'mod').layers).toEqual(layers);
+  });
+  it('cuts long recordings to a loop without a jump', () => {
+    const { clips: [c] } = read({ seconds: 8 }), d = c!.data;
+    expect(d.length / c!.rate).toBeGreaterThan(4.5); expect(d.length / c!.rate).toBeLessThanOrEqual(5);
+    const step = Math.max(...Array.from({ length: 2000 }, (_, i) => Math.abs(d[i + 1]! - d[i]!)));
+    expect(Math.abs(d[0]! - d.at(-1)!)).toBeLessThan(step * 1.5);
+  });
+  it('says why a bank cannot be used', () => {
+    expect(() => read({ mode: 15 })).toThrow('compressed');
+    expect(() => readBank(new Uint8Array(9), '', 'mod')).toThrow('not a sound bank');
+    const whole = makeBank(CLIPS);
+    for (let n = 0; n < whole.length; n += 997) {
+      // Cut short it either fails cleanly or keeps the clips that are still whole.
+      let got = 1;
+      try { got = readBank(whole.slice(0, n), GUIDS, 'mod').clips.length; } catch (e) { expect((e as Error).message).toBeTruthy(); }
+      expect(got).toBeGreaterThan(0);
+    }
+  });
+  it('drops odd layers from packs of other players', () => {
+    const { layers } = read(), check = (l: unknown) => checkLayers(new TextEncoder().encode(JSON.stringify(l)).buffer, 4);
+    expect(check(layers)).toEqual(layers);
+    expect(check([...layers, { ...layers[0], clip: 9 }, { ...layers[0], rpm: 0 }, { ...layers[0], load: [[]] }, null, 3])).toEqual(layers);
+    expect(check({})).toEqual([]);
+  });
+  it('keeps the engine loops in the pack and leaves the bank out', async () => {
+    const kn5 = new Uint8Array((await buildBuiltinCar().read('starter.kn5'))!);
+    const zip = async (bank: Uint8Array) => importMods(await openArchive(new File([zipSync({ 'mod/mod.kn5': kn5, 'mod/collider.kn5': kn5, 'mod/sfx/mod.bank': bank, 'mod/sfx/GUIDs.txt': new TextEncoder().encode(GUIDS) }) as Uint8Array<ArrayBuffer>], 'm.zip')), 'm.zip', () => {});
+    const good = await zip(makeBank(CLIPS));
+    expect(good.problems).toEqual([]);
+    expect(good.packs[0]!.paths).toEqual(['mod.kn5', 'sfx/bank.json', 'sfx/bank_0.wav', 'sfx/bank_1.wav', 'sfx/bank_2.wav', 'sfx/bank_3.wav']);
+    const bad = await zip(makeBank(CLIPS, { mode: 15 }));
+    expect(bad.packs[0]!.paths).toEqual(['mod.kn5']);
+    expect(bad.problems[0]).toContain('the game makes one');
   });
 });
 

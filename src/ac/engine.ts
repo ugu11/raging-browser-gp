@@ -1,4 +1,4 @@
-/** What kind of engine a car has, read from the text and data files of a mod. Used only for its sound. */
+/** What kind of engine a car has, read from the text and data files of a mod. Shapes its sound, and how a turbo responds. */
 export interface EngineSpecs {
   /** Rotors for a rotary, 0 for an electric car. */
   cylinders: number;

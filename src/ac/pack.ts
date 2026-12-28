@@ -29,7 +29,7 @@ export interface CarSpecs {
   cgHeight?: number;
   /** Slicks and wings: more grip and real downforce. */
   race?: boolean;
-  /** What the mod says about its engine, for the sound. */
+  /** What the mod says about its engine, for the sound and turbo lag. */
   engine?: Partial<EngineSpecs>;
 }
 export interface Layout { id: string; name: string; length?: string }

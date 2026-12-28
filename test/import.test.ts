@@ -84,7 +84,7 @@ describe('mod import', () => {
       'content/cars/my_car/ui/ui_car.json': enc('{"name":"My Car","specs":{"bhp":"200bhp","weight":"1100kg","topspeed":"230km/h"},"tags":["race"],"powerCurve":[["0","0"],["3000","100"],["6000","200"],["7200","180"]]}'),
     });
     const r = await importMods(await openArchive(f), f.name, () => {});
-    expect(r.problems).toEqual([]);
+    expect(r.problems).toEqual([expect.stringContaining('engine sound could not be used')]);
     const m = r.packs[0]!.manifest;
     expect(m).toMatchObject({ kind: 'car', id: 'my_car', name: 'My Car', skins: ['red'], specs: { mass: 990, drive: 'FWD', gears: 5, maxRpm: 7200, ratios: [14, 8.4, 6, 4.4, 3.6], grip: 1.3, frontWeight: 0.6, cgHeight: 0.5, race: true, powerCurve: [[0, 0], [3000, 0.5], [6000, 1], [7200, 0.9]] } });
     expect(m.specs!.power).toBeCloseTo(149140);

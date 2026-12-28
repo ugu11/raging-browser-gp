@@ -1,40 +1,18 @@
 import type { Engine } from '../../ac/engine.ts';
 import type { CarSpecs } from '../../ac/pack.ts';
 import { blend, designOf, engineMix, engineWave, motorWave, seamless, soundRpm, type Design, type EngineState } from './engine.ts';
+import { aim, filterNode, gainNode, loopOf, preset } from './nodes.ts';
+import { BankVoice, decodeBank, type Bank, type BankFiles } from './recorded.ts';
 
 export interface Recording { /** 0 when the file name does not say */ rpm: number; data: ArrayBuffer }
 /** What a car model tells the sound code. */
-export interface SoundCar { specs: CarSpecs; engine: Engine; recordings: Recording[] }
+export interface SoundCar { specs: CarSpecs; engine: Engine; recordings: Recording[]; /** the mod's own sound bank */ bank?: BankFiles }
+/** A mod's sounds, ready to play; both empty when the engine has to be synthesised. */
+export interface Ready { loops: { rpm: number; buffer: AudioBuffer }[]; bank: Bank | null }
 export interface Heard extends EngineState { gear: number; level: number; /** metres to the listener */ far: number; pan: number; /** pitch factor */ doppler: number; sliding: boolean }
 /** Buffers every voice shares. */
 export interface Shared { ctx: BaseAudioContext; out: AudioNode; noise: AudioBuffer; squeal: AudioBuffer; howl: AudioBuffer; /** engine waves by car: with load, without */ waves: Map<SoundCar, [PeriodicWave, PeriodicWave]> }
 
-const targets = new WeakMap<AudioParam, number>();
-/** Sets a parameter that has not been heard yet, so that it does not glide in from its default. */
-function preset(p: AudioParam, value: number) { if (!targets.has(p)) { targets.set(p, value); p.value = value; } }
-/** Glides a parameter to a value; skips the call when nothing changed. */
-export function aim(p: AudioParam, value: number, t: number, tau: number) {
-  const last = targets.get(p);
-  if (last !== undefined && Math.abs(value - last) <= Math.abs(last) * 0.001) return;
-  targets.set(p, value);
-  p.setTargetAtTime(value, t, tau);
-}
-export function gainNode(ctx: BaseAudioContext, to: AudioNode, value = 0) { const g = ctx.createGain(); g.gain.value = value; g.connect(to); return g; }
-export function filterNode(ctx: BaseAudioContext, to: AudioNode, type: BiquadFilterType, hz: number, q: number, db = 0) {
-  const f = ctx.createBiquadFilter();
-  // Once per block is smooth enough and far cheaper than new coefficients for every sample.
-  f.frequency.automationRate = 'k-rate';
-  f.type = type; f.frequency.value = Math.min(hz, ctx.sampleRate * 0.45); f.Q.value = q; f.gain.value = db;
-  f.connect(to);
-  return f;
-}
-export function loopOf(ctx: BaseAudioContext, buffer: AudioBuffer, to: AudioNode, rate = 1) {
-  const s = ctx.createBufferSource();
-  s.buffer = buffer; s.loop = true; s.playbackRate.value = rate;
-  s.connect(to);
-  s.start(0, Math.random() * buffer.duration * 0.9);
-  return s;
-}
 /** A short puff of noise: pops, blow-off, knocks. */
 export function burst(s: Shared, to: AudioNode, type: BiquadFilterType, from: number, down: number, q: number, seconds: number, level: number, attack = 0.002) {
   const t = s.ctx.currentTime, src = s.ctx.createBufferSource(), g = gainNode(s.ctx, to), f = filterNode(s.ctx, g, type, from, q);
@@ -47,7 +25,7 @@ export function burst(s: Shared, to: AudioNode, type: BiquadFilterType, from: nu
 }
 
 /** Decoded and loopable, lowest rpm first. A file without an rpm in its name counts as recorded at 60% of the limiter. */
-export async function decodeRecordings(ctx: BaseAudioContext, car: SoundCar): Promise<{ rpm: number; buffer: AudioBuffer }[]> {
+async function decodeLoops(ctx: BaseAudioContext, car: SoundCar): Promise<Ready['loops']> {
   const list = await Promise.all(car.recordings.map(async (r) => {
     const raw = await ctx.decodeAudioData(r.data.slice(0)).catch(() => null);
     if (!raw || raw.duration < 0.05 || raw.duration > 60) return null;
@@ -66,6 +44,12 @@ export async function decodeRecordings(ctx: BaseAudioContext, car: SoundCar): Pr
   return list.filter((r) => r !== null).sort((a, b) => a.rpm - b.rpm);
 }
 
+/** Plain files win over the bank: whoever put them there did so for this game. */
+export async function decodeSounds(ctx: BaseAudioContext, car: SoundCar): Promise<Ready> {
+  const loops = await decodeLoops(ctx, car);
+  return { loops, bank: loops.length || !car.bank ? null : await decodeBank(ctx, car.bank, car.specs.maxRpm) };
+}
+
 /** One car's engine, and its tyres when it is somebody else's. */
 export class EngineVoice {
   /** Time of the last update; a voice nobody updates is a car that left. */
@@ -77,6 +61,7 @@ export class EngineVoice {
   private sources: AudioScheduledSourceNode[] = [];
   private oscs: OscillatorNode[] = [];
   private loops: { rpm: number; source: AudioBufferSourceNode; gain: GainNode }[] = [];
+  private bank?: BankVoice;
   private on: GainNode; private off: GainNode; private pre: GainNode;
   private breath?: { filter: BiquadFilterNode; gain: GainNode };
   private wobble?: GainNode;
@@ -88,9 +73,9 @@ export class EngineVoice {
   private gear: number | null = null;
   private lifted = -9; private blip = -9; private wasOn = false; private boost = 0;
 
-  constructor(s: Shared, car: SoundCar, recordings: { rpm: number; buffer: AudioBuffer }[]) {
+  constructor(s: Shared, car: SoundCar, sounds: Ready) {
     this.s = s; this.car = car;
-    const { ctx } = s, { engine } = car, d = (this.design = designOf(engine, car.specs)), electric = engine.layout === 'electric';
+    const { ctx } = s, { engine } = car, recorded = sounds.loops.length > 0 || !!sounds.bank, d = (this.design = designOf(engine, car.specs)), electric = engine.layout === 'electric';
     this.pan = ctx.createStereoPanner();
     this.pan.connect(s.out);
     this.level = gainNode(ctx, this.pan);
@@ -98,13 +83,14 @@ export class EngineVoice {
     this.chop = gainNode(ctx, this.shift, 1);
     this.low = filterNode(ctx, this.chop, 'lowpass', 900, 0.6);
     let into: AudioNode = this.low;
-    if (!recordings.length && !electric) for (const [hz, q, db] of [...d.formants].reverse()) into = filterNode(ctx, into, 'peaking', hz, q, db);
+    if (!recorded && !electric) for (const [hz, q, db] of [...d.formants].reverse()) into = filterNode(ctx, into, 'peaking', hz, q, db);
     if (!electric) into = filterNode(ctx, into, 'highpass', 32, 0.6);
     this.pre = gainNode(ctx, into, 1);
     this.on = gainNode(ctx, this.pre); this.off = gainNode(ctx, this.pre);
     const t = ctx.currentTime + 0.005;
-    if (recordings.length) {
-      for (const r of recordings) { const gain = gainNode(ctx, this.pre), source = loopOf(ctx, r.buffer, gain); this.loops.push({ rpm: r.rpm, source, gain }); this.sources.push(source); }
+    if (recorded) {
+      if (sounds.bank) this.bank = new BankVoice(ctx, sounds.bank, this.pre);
+      for (const r of sounds.loops) { const gain = gainNode(ctx, this.pre), source = loopOf(ctx, r.buffer, gain); this.loops.push({ rpm: r.rpm, source, gain }); this.sources.push(source); }
       return;
     }
     const drift = ctx.createBufferSource();
@@ -136,6 +122,8 @@ export class EngineVoice {
     }
   }
 
+  private get recorded() { return !!this.bank || this.loops.length > 0; }
+
   update(h: Heard) {
     const { ctx } = this.s, { specs, engine } = this.car, d = this.design, t = ctx.currentTime, dt = Math.min(0.1, Math.max(0, t - this.seen)), electric = engine.layout === 'electric';
     this.seen = t;
@@ -144,9 +132,9 @@ export class EngineVoice {
       if (this.gear !== null && h.gear !== this.gear && h.gear > 0 && this.gear > 0) this.change(h.gear > this.gear, pressed && h.level > 0.05, t);
       if (this.wasOn && !pressed) {
         this.lifted = t;
-        if (engine.aspiration === 'turbo' && this.boost > 0.45 && h.level > 0.03 && !this.loops.length) burst(this.s, this.shift, 'bandpass', 3000, 1100, 1.1, 0.34, 0.34 * this.boost, 0.02);
+        if (engine.aspiration === 'turbo' && this.boost > 0.45 && h.level > 0.03 && !this.recorded) burst(this.s, this.shift, 'bandpass', 3000, 1100, 1.1, 0.34, 0.34 * this.boost, 0.02);
       }
-      if (!pressed && !this.loops.length && h.level > 0.03 && revs > 0.38 && t - this.lifted < 1.3 && Math.random() < d.crackle * 15 * dt * (1 - (t - this.lifted) / 1.5)) this.pop(0.5 + Math.random());
+      if (!pressed && !this.recorded && h.level > 0.03 && revs > 0.38 && t - this.lifted < 1.3 && Math.random() < d.crackle * 15 * dt * (1 - (t - this.lifted) / 1.5)) this.pop(0.5 + Math.random());
     }
     this.gear = h.gear; this.wasOn = pressed;
     const want = pressed ? Math.min(1, Math.max(0, revs * 1.8 - 0.5)) : 0;
@@ -155,11 +143,14 @@ export class EngineVoice {
     // Downshifts get a blip of throttle.
     const throttle = t - this.blip < 0.11 ? Math.max(h.throttle, 0.75) : h.throttle;
     const m = engineMix(engine, d, specs, { rpm: h.rpm, throttle, speed: h.speed }, h.far);
+    // A bank has the throttle and the pipes in it already; only distance and the car's own loudness are left.
+    if (this.bank) { m.cut = 16000 / (1 + (h.far / 55) ** 1.3); m.level = d.level * (0.55 + 0.45 * Math.min(1, revs)); }
     // Same call at the same moment for both waves, or they would drift apart.
     for (const o of this.oscs) preset(o.frequency, m.hz * h.doppler);
     preset(this.low.frequency, Math.min(m.cut, ctx.sampleRate * 0.45)); preset(this.pan.pan, h.pan);
     for (const o of this.oscs) aim(o.frequency, m.hz * h.doppler, t, 0.022);
-    if (this.loops.length) {
+    if (this.bank) this.bank.update(soundRpm(engine, specs.maxRpm, h.rpm), throttle, h.doppler, t);
+    else if (this.loops.length) {
       const rpm = soundRpm(engine, specs.maxRpm, h.rpm), shares = blend(this.loops.map((l) => l.rpm), rpm);
       this.loops.forEach((l, i) => { preset(l.source.playbackRate, Math.min(4, Math.max(0.2, (rpm / l.rpm) * h.doppler))); aim(l.gain.gain, shares[i]!, t, 0.03); aim(l.source.playbackRate, Math.min(4, Math.max(0.2, (rpm / l.rpm) * h.doppler)), t, 0.022); });
     } else {
@@ -191,7 +182,7 @@ export class EngineVoice {
     if (up) {
       const gap = this.car.specs.race ? 0.045 : 0.11;
       g.setTargetAtTime(this.car.specs.race ? 0.3 : 0.2, t, 0.009); g.setTargetAtTime(1, t + gap, 0.018);
-      if (driving && !this.loops.length && this.design.crackle > 0.45) this.pop(1.1);
+      if (driving && !this.recorded && this.design.crackle > 0.45) this.pop(1.1);
     } else this.blip = t;
   }
   private pop(size: number) { burst(this.s, this.pre, 'lowpass', 1900, 350, 0.8, 0.05 + Math.random() * 0.06, size * 2.4); }
@@ -204,6 +195,7 @@ export class EngineVoice {
     this.pan.connect(last);
     last.gain.setTargetAtTime(0, t, tau);
     for (const s of this.sources) s.stop(t + tau * 8);
-    this.sources[0]!.onended = () => last.disconnect();
+    this.bank?.stop(t + tau * 8);
+    setTimeout(() => last.disconnect(), tau * 8000 + 200);
   }
 }

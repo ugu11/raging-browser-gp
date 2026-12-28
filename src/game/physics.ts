@@ -31,6 +31,8 @@ const LOOSE_LOCKED = 0.5;
  * is like that of all-wheel drive: slides there have their own rules.
  */
 const SPIN = { front: 0.24, all: 0.14, keys: 0.2, pedal: 0.3, caught: 0.1 };
+/** How much of the countersteering a driver on keys gets is left with a racing wheel, where it would fight their hands. */
+const WHEEL_HELP = 0.25;
 /** Front axle's part of the drive with all-wheel drive, and how firmly the differentials keep to it instead of following the grip. */
 const FRONT_DRIVE = 0.4, FIRM = 0.5;
 const caps = [0, 0, 0, 0];
@@ -320,7 +322,10 @@ export class CarPhysics {
     this.pulled += (pull - this.pulled) * Math.min(1, 12 * dt);
     const help = 1 - this.pulled * clamp(-Math.sign(drift) * this.steer, 0, 1);
     // Throttle and steering into the slide hold it. Keys are tapped, so easing the steering ends that later than lifting does.
-    const power = input.brake > 0 ? 0 : clamp(input.throttle, 0, 1), into = Math.abs(drift) < 0.05 ? Math.abs(target) : -Math.sign(drift) * target;
+    const power = input.brake > 0 ? 0 : clamp(input.throttle, 0, 1), against = Math.sign(drift) * target, onWheel = input.device === 'wheel';
+    let into = Math.abs(drift) < 0.05 ? Math.abs(target) : -against;
+    // With a wheel the driver catches the slide by hand, so steering against it holds it too, up to about where the car is going.
+    if (onWheel && Math.abs(drift) > 0.1) into = Math.max(into, THREE.MathUtils.smoothstep(Math.abs(drift), 0.1, 0.2) * (1 - THREE.MathUtils.smoothstep(this.steerAngle * Math.sign(drift) - Math.abs(drift), 0, 0.12)));
     // Driven front wheels pull the car straight, so there it takes the handbrake and does not last.
     const asks = rough * power * clamp(into * 1.5, 0, 1) * (specs.drive === 'FWD' ? 0.4 : 1);
     this.held += (asks - this.held) * Math.min(1, (asks > this.held ? 8 : power ? 1.2 : 10) * dt);
@@ -328,7 +333,9 @@ export class CarPhysics {
     const free = this.held * (1 - THREE.MathUtils.smoothstep(Math.abs(drift), 0.42, 0.7));
     // Once a handbrake turn has the car going backwards, held lock would stop it short of facing the other way: unwind it.
     const unwind = 1 - this.pulled * THREE.MathUtils.smoothstep(-vl, 0, 3) * clamp(this.yawRate * this.steer * 3, 0, 1);
-    this.steerAngle = clamp(this.steer * lock * unwind + clamp(drift * (0.6 + 0.6 * this.pulled + 0.35 * rough * (1 - this.held)), -0.42, 0.42) * help, -0.65, 0.65);
+    // What the help no longer does a wheel has the lock for: enough to point the tyres where the car is going, and a bit.
+    const reach = onWheel ? clamp(Math.sign(drift) * this.steer, 0, 1) * Math.min(0.42, Math.abs(drift)) * Math.sign(drift) : 0;
+    this.steerAngle = clamp(this.steer * lock * unwind + reach + (onWheel ? WHEEL_HELP : 1) * clamp(drift * (0.6 + 0.6 * this.pulled + 0.35 * rough * (1 - this.held)), -0.42, 0.42) * help, -0.65, 0.65);
 
     // One pedal logic for both keys: brake becomes reverse once stopped.
     let throttle = clamp(input.throttle, 0, 1), brake = clamp(input.brake, 0, 1), reverse = 0;

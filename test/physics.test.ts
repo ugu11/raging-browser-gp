@@ -371,6 +371,49 @@ describe.each([['AWD', yaris], ['RWD', sporty]] as const)('slides on gravel, %s'
   });
 });
 
+describe('slides with a racing wheel', () => {
+  const kick = (specs: CarSpecs, kmh: number, ground: Collider) => {
+    const c = spawn(specs, ground);
+    launch(c, kmh / 3.6);
+    until(c, { steer: 0.7, device: 'wheel' }, () => false, 0.25);
+    until(c, { steer: 0.7, handbrake: true, throttle: 1, device: 'wheel' }, () => false, 0.4);
+    return c;
+  };
+  it('leave the countersteering to the hands', () => {
+    const angle = (device?: 'wheel', steer = 0) => { const c = spawn(sporty); launch(c, 25); c.velocity.applyAxisAngle(new THREE.Vector3(0, 1, 0), -15 / DEG); until(c, { device, steer }, () => false, STEP / 2); return -c.steerAngle * DEG; };
+    expect(angle()).toBeGreaterThan(8.5);
+    expect(angle('wheel')).toBeLessThan(3);
+    expect(angle('wheel')).toBeGreaterThan(0.5);
+    // But there is enough lock to point the wheels where the car is going.
+    const c = kick(sporty, 90, stage(0.8));
+    until(c, { steer: -1, throttle: 1, device: 'wheel' }, () => false, 0.3);
+    expect(-c.steerAngle * DEG).toBeGreaterThan(out(c));
+  });
+  it('are held on gravel with throttle and countersteering', () => {
+    for (const v of [90, 120]) {
+      const c = kick(sporty, v, stage(0.8)), seen: number[] = [];
+      let hand = 0.7, inside = 0, most = 0;
+      for (let i = 0; i < 480; i++) { // hands that answer what the car did 0.15 s ago, and take a quarter of a second from lock to straight
+        seen.push(out(c));
+        const want = -(seen[Math.max(0, i - 18)]! - 20) * 0.03 - 0.25;
+        hand += Math.min(4 * STEP, Math.max(-4 * STEP, want - hand));
+        until(c, { steer: Math.max(-1, hand), throttle: 1, device: 'wheel' }, () => false, STEP / 2);
+        most = Math.max(most, Math.abs(out(c)));
+        if (out(c) > 12 && out(c) < 36) inside += STEP;
+      }
+      expect(inside).toBeGreaterThan(3);
+      expect(most).toBeLessThan(40);
+    }
+  });
+  it('end when the driver lifts, with the wheel straight, and never become a spin', () => {
+    for (const specs of [sporty, yaris, hotHatch, { ...gt, class: 'gt' }, { ...formula, class: 'formula' }] as CarSpecs[]) for (const ground of [stage(0.8), flat()]) for (const v of [60, 100, 140]) for (const throttle of [0, 1]) {
+      const c = kick(specs, v, ground);
+      until(c, { throttle, device: 'wheel' }, () => c.velocity.length() < 5, 3, () => { if (c.velocity.length() > 6) expect(Math.abs(out(c)), `${specs.class} ${specs.drive} ${v} ${throttle}`).toBeLessThan(48); });
+      if (!throttle && c.velocity.length() > 5) expect(Math.abs(out(c)), `${specs.class} ${specs.drive} ${v}`).toBeLessThan(6);
+    }
+  });
+});
+
 it('front-wheel drive slides on gravel with the handbrake, then pulls itself straight', () => {
   const c = spawn(hotHatch, stage(0.8));
   launch(c, 70 / 3.6);

@@ -64,6 +64,9 @@ export class CarPhysics {
   readonly loads = [0, 0, 0, 0];
   readonly grips = [1, 1, 1, 1];
   readonly slips = [0, 0, 0, 0];
+  /** Per wheel: slip angle in radians, 0 when crawling, and what it stands on (null in the air). */
+  readonly angles = [0, 0, 0, 0];
+  readonly under: (Surface | null)[] = [ROAD, ROAD, ROAD, ROAD];
   /** 0..1 power beyond what the driven tyres can take */
   wheelspin = 0;
   readonly shape: CarShape;
@@ -144,10 +147,11 @@ export class CarPhysics {
         contacts[i]!.copy(hit.point);
         N.add(hit.normal);
         this.grips[i] = hit.surface.grip;
+        this.under[i] = hit.surface;
         drag += hit.surface.drag;
         if (hit.surface.grip < worst.grip || (worst.kind === 'road' && hit.surface.kind !== 'road')) worst = hit.surface;
         deepest = Math.min(deepest, gaps[i]!);
-      } else gaps[i] = DROOP;
+      } else { gaps[i] = DROOP; this.under[i] = null; }
     }
     this.grounded = count;
     this.surface = worst;
@@ -242,7 +246,7 @@ export class CarPhysics {
     let push = 0, side = 0, turn = 0, stopping = 0, spin = 0;
     for (let i = 0; i < 4; i++) {
       const cap = caps[i]!, steered = i < 2;
-      if (cap <= 0) { slips[i] = 0; continue; }
+      if (cap <= 0) { slips[i] = this.angles[i] = 0; continue; }
       const x = shape.contacts[i]!.x, z = shape.contacts[i]!.z - this.cg.z;
       const along = vl - this.yawRate * x, across = vs + this.yawRate * z;
       const wl = steered ? along * cos + across * sin : along, ws = steered ? across * cos - along * sin : across;
@@ -267,6 +271,7 @@ export class CarPhysics {
       side += by;
       turn += z * by - x * bx;
       stopping += fb;
+      this.angles[i] = Math.abs(alpha) * k;
       slips[i] = clamp((Math.abs(alpha) - 0.11) / 0.16, 0, 1);
     }
 

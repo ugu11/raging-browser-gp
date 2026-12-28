@@ -10,7 +10,7 @@ import { chromium } from 'playwright-core';
 import { buildBuiltinCar, buildBuiltinTrack } from '../src/builtin.ts';
 
 // GAME_URL tests a page served from somewhere other than the game server.
-const PORT = 8099, GAME = process.env.GAME_URL ?? 'http://localhost:8099', out = 'test/output', tmp = mkdtempSync(join(tmpdir(), 'rbgp-'));
+const PORT = Number(process.env.E2E_PORT ?? 8099), GAME = process.env.GAME_URL ?? `http://localhost:${PORT}`, out = 'test/output', tmp = mkdtempSync(join(tmpdir(), 'rbgp-'));
 mkdirSync(out, { recursive: true });
 const enc = (s) => new TextEncoder().encode(s), read = async (p, f) => new Uint8Array(await p.read(f));
 const carZip = join(tmp, 'car.zip'), trackZip = join(tmp, 'track.zip');

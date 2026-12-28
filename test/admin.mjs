@@ -9,7 +9,7 @@ import { zipSync } from 'fflate';
 import { chromium } from 'playwright-core';
 import { buildBuiltinCar, buildBuiltinTrack } from '../src/builtin.ts';
 
-const PORT = 8097, GAME = process.env.GAME_URL ?? `http://localhost:${PORT}`, out = 'test/output', tmp = mkdtempSync(join(tmpdir(), 'rbgp-')), PASSWORD = 'only for this test';
+const PORT = Number(process.env.E2E_PORT ?? 8097), GAME = process.env.GAME_URL ?? `http://localhost:${PORT}`, out = 'test/output', tmp = mkdtempSync(join(tmpdir(), 'rbgp-')), PASSWORD = 'only for this test';
 mkdirSync(out, { recursive: true });
 const enc = (s) => new TextEncoder().encode(s), read = async (p, f) => new Uint8Array(await p.read(f)), car = buildBuiltinCar(), track = buildBuiltinTrack(), zip = join(tmp, 'mods.zip');
 writeFileSync(zip, zipSync({

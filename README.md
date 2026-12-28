@@ -89,7 +89,7 @@ Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_c
 
 ## Settings
 
-Environment variables for the server:
+Environment variables for the server. `npm start` also reads them from a `.env` file: copy `.env.example` to get going.
 
 | Variable | Default | |
 | --- | --- | --- |

@@ -8,9 +8,9 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "dev": "node --watch server/index.ts & vite",
+    "dev": "node --env-file-if-exists=.env --watch server/index.ts & vite",
     "build": "tsc --noEmit && vite build",
-    "start": "node server/index.ts",
+    "start": "node --env-file-if-exists=.env server/index.ts",
     "test": "vitest run",
     "test:e2e": "node test/e2e.mjs && node test/admin.mjs"
   },

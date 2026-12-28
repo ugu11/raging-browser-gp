@@ -1,0 +1,325 @@
+import type { CarChoice, LobbyState, TrackChoice } from '../../shared/protocol.ts';
+import { fromDrop, fromFileList, openArchive, type SourceFile } from '../ac/archive.ts';
+import { loadCar, type CarModel } from '../ac/car.ts';
+import { importMods } from '../ac/import.ts';
+import { breathe, loadTrack, type Track } from '../ac/track.ts';
+import { BUILTIN_CAR, BUILTIN_TRACK } from '../builtin.ts';
+import { RaceSession, type Driver } from '../game/session.ts';
+import { Stage, type Quality } from '../game/stage.ts';
+import * as library from '../library.ts';
+import { NetClient } from '../net/client.ts';
+import { ContentSync } from '../net/content.ts';
+import { Showroom } from './showroom.ts';
+
+interface Saved { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number }
+const DEFAULTS: Saved = {
+  name: '', car: { key: BUILTIN_CAR, name: 'Starter GT', skin: 'Signal' }, track: { key: BUILTIN_TRACK, layout: '', name: 'Starter Raceway' },
+  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7,
+};
+const STORE = 'rbgp';
+const load = (): Saved => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) ?? '{}') }; } catch { return DEFAULTS; } };
+
+export type Dialog = 'cars' | 'tracks' | 'settings' | 'menu' | null;
+
+/** Application state and flow. Components read fields and call methods; `changed` re-renders. */
+export class App {
+  saved = load();
+  cars: library.Entry[] = [];
+  tracks: library.Entry[] = [];
+  dialog: Dialog = null;
+  busy: { text: string; f: number } | null = null;
+  toast = '';
+  lobby: LobbyState | null = null;
+  reconnecting = false;
+  connecting = false;
+  inviteCode = /^#([A-Za-z0-9]{6})$/.exec(location.hash)?.[1]?.toUpperCase() ?? '';
+  needsPassword = false;
+  session: RaceSession | null = null;
+  net: NetClient | null = null;
+  sync: ContentSync | null = null;
+  readonly stage: Stage;
+  private showroom: Showroom;
+  private render: () => void;
+  private models = new Map<string, Promise<CarModel>>();
+  private track: { id: string; value: Track } | null = null;
+  private toastTimer = 0;
+  private lastFrame = 0;
+  private carRequest = 0;
+  private loadingRace = false;
+  private reported = -1;
+
+  constructor(canvas: HTMLCanvasElement, render: () => void) {
+    this.render = render;
+    this.stage = new Stage(canvas, this.saved.quality);
+    this.showroom = new Showroom(this.stage);
+    this.showroom.show(true);
+    this.stage.renderer.setAnimationLoop((t) => this.frame(t));
+    addEventListener('pagehide', (e) => { if (!e.persisted) this.net?.close(); });
+    addEventListener('beforeunload', (e) => { if (this.session && this.lobby) e.preventDefault(); });
+  }
+  async start() {
+    await library.dropOldBorrowed();
+    await this.refresh();
+    if (!this.cars.some((c) => c.key === this.saved.car.key)) this.saved.car = DEFAULTS.car;
+    if (!this.tracks.some((c) => c.key === this.saved.track.key)) this.saved.track = DEFAULTS.track;
+    this.changed();
+    void this.showCar();
+  }
+  changed() { this.render(); }
+  private save() { try { localStorage.setItem(STORE, JSON.stringify(this.saved)); } catch { /* private window */ } }
+  say(text: string) {
+    this.toast = text;
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => { this.toast = ''; this.changed(); }, 6000);
+    this.changed();
+  }
+  open(d: Dialog) { this.dialog = d; this.session?.setPaused(d !== null); this.changed(); }
+  private async refresh() { [this.cars, this.tracks] = await Promise.all([library.list('car'), library.list('track')]); }
+
+  private frame(t: number) {
+    const dt = Math.min(0.25, (t - this.lastFrame) / 1000);
+    this.lastFrame = t;
+    if (this.loadingRace) return; // leave the CPU to the loader
+    if (this.session) this.session.update(dt); else this.showroom.update(dt);
+  }
+
+  // Preferences ---------------------------------------------------------------------------------
+  setName(name: string) { this.saved.name = name.slice(0, 20); this.save(); this.changed(); }
+  setVolume(v: number) { this.saved.volume = v; this.session?.setVolume(v); this.save(); this.changed(); }
+  setQuality(q: Quality) {
+    this.saved.quality = q;
+    this.stage.setQuality(q);
+    this.save();
+    this.changed();
+    if (this.session) this.say('Texture detail changes from the next race');
+    else { this.dropModels(new Set()); this.dropTrack(); void this.showCar(); }
+  }
+  chooseCar(e: library.Entry, skin?: string) {
+    const skins = e.manifest.skins ?? [];
+    this.saved.car = { key: e.key, name: e.manifest.name, skin: skin ?? skins[Math.floor(Math.random() * skins.length)] };
+    this.save();
+    this.net?.send({ t: 'car', car: this.saved.car });
+    this.changed();
+    void this.showCar();
+  }
+  chooseTrack(e: library.Entry, layout: string) {
+    const l = e.manifest.layouts?.find((x) => x.id === layout);
+    this.saved.track = { key: e.key, layout, name: l?.name ?? e.manifest.name };
+    this.save();
+    if (this.isHost) this.setLobby({ track: this.saved.track });
+    this.open(null);
+  }
+
+  // Mods ----------------------------------------------------------------------------------------
+  private model(car: CarChoice): Promise<CarModel> {
+    const id = `${car.key}|${car.skin ?? ''}`;
+    let m = this.models.get(id);
+    if (!m) {
+      m = library.get(car.key).then((p) => { if (!p) throw new Error(`${car.name} is not on this computer`); return loadCar(p, car.skin, this.stage.gpu, this.stage.limits); });
+      this.models.set(id, m);
+      m.catch(() => this.models.delete(id));
+    }
+    return m;
+  }
+  private dropModels(keep: Set<string>) {
+    for (const [id, m] of this.models) if (!keep.has(id)) { this.models.delete(id); void m.then((x) => x.dispose(), () => {}); }
+  }
+  private dropTrack() { this.track?.value.dispose(); this.track = null; }
+  private async showCar() {
+    const request = ++this.carRequest, car = this.saved.car;
+    try {
+      const m = await this.model(car);
+      if (request !== this.carRequest) return;
+      this.showroom.setCar(m);
+      this.dropModels(new Set([`${car.key}|${car.skin ?? ''}`]));
+    } catch (e) { if (request === this.carRequest) this.say(`Could not show that car: ${(e as Error).message}`); }
+  }
+
+  async importFiles(files: File[]) {
+    const loose = fromFileList(files.filter((f) => f.webkitRelativePath));
+    await this.importAll(files.filter((f) => !f.webkitRelativePath), loose);
+  }
+  async importDrop(dt: DataTransfer) {
+    const { archives, folder } = await fromDrop(dt);
+    await this.importAll(archives, folder);
+  }
+  private async importAll(archives: File[], folder: SourceFile[]) {
+    if (this.busy) return;
+    const added: library.Entry['manifest'][] = [], problems: string[] = [];
+    let lastKey = '';
+    const run = async (label: string, open: () => Promise<SourceFile[]>) => {
+      this.busy = { text: `Opening ${label}`, f: 0 };
+      this.changed();
+      try {
+        await breathe();
+        const r = await importMods(await open(), label, (text) => { this.busy = { text, f: 0 }; this.changed(); });
+        problems.push(...r.problems);
+        for (const p of r.packs) {
+          this.busy = { text: `Saving ${p.manifest.name}`, f: 0 };
+          this.changed();
+          lastKey = await library.add(p);
+          added.push(p.manifest);
+        }
+      } catch (e) { problems.push((e as Error).message); }
+    };
+    for (const f of archives) await run(f.name, () => openArchive(f));
+    if (folder.length) await run('folder', async () => folder);
+    this.busy = null;
+    await this.refresh();
+    if (added.length === 1 && !this.session) {
+      const m = added[0]!, e = (m.kind === 'car' ? this.cars : this.tracks).find((x) => x.key === lastKey);
+      if (e && m.kind === 'car') this.chooseCar(e);
+      else if (e && (!this.lobby || this.isHost)) this.chooseTrack(e, e.manifest.layouts?.[0]?.id ?? '');
+    }
+    const names = added.map((m) => m.name).join(', ');
+    this.say([names && `Added ${names}.`, ...problems].filter(Boolean).join(' ') || 'Nothing to import there');
+  }
+  async removeMod(e: library.Entry) {
+    if (this.lobby && [this.lobby.settings.track.key, this.saved.car.key].includes(e.key)) return this.say('That mod is in use in this lobby');
+    await library.remove(e.key);
+    await this.refresh();
+    if (this.saved.car.key === e.key) this.chooseCar(this.cars[0]!);
+    if (this.saved.track.key === e.key) { this.saved.track = DEFAULTS.track; this.save(); }
+    this.changed();
+  }
+
+  // Driving -------------------------------------------------------------------------------------
+  private async prepare(drivers: { slot: number; name: string; car: CarChoice; me: boolean }[], choice: TrackChoice): Promise<{ track: Track; drivers: Driver[] }> {
+    const step = (text: string, f: number) => { this.busy = { text, f }; this.changed(); };
+    step('Loading track', 0);
+    const id = `${choice.key}|${choice.layout}`;
+    if (this.track?.id !== id) {
+      this.dropTrack();
+      const pack = await library.get(choice.key);
+      if (!pack) throw new Error('The track is not on this computer');
+      this.track = { id, value: await loadTrack(pack, choice.layout, this.stage.gpu, this.stage.limits, (t, f) => step(t, f * 0.8)) };
+    }
+    step('Loading cars', 0.85);
+    const ready: Driver[] = [];
+    for (const d of drivers) {
+      // One broken car mod should not stop everyone from racing.
+      const model = await this.model(d.car).catch((e) => { console.warn(e); return this.model(DEFAULTS.car); });
+      ready.push({ slot: d.slot, name: d.name, me: d.me, model });
+      await breathe();
+    }
+    step('Warming up', 0.95);
+    await breathe();
+    return { track: this.track.value, drivers: ready };
+  }
+  private async enter(make: (p: { track: Track; drivers: Driver[] }) => RaceSession, drivers: { slot: number; name: string; car: CarChoice; me: boolean }[], choice: TrackChoice): Promise<boolean> {
+    if (this.loadingRace) return false;
+    this.endSession();
+    this.dialog = null;
+    this.loadingRace = true;
+    this.toast = '';
+    try {
+      const ready = await this.prepare(drivers, choice);
+      this.showroom.show(false);
+      this.session = make(ready);
+      this.stage.renderer.compile(this.stage.scene, this.stage.camera);
+      return true;
+    } catch (e) {
+      this.showroom.show(true);
+      this.say(`Could not start: ${(e as Error).message}`);
+      return false;
+    } finally { this.loadingRace = false; this.busy = null; this.changed(); }
+  }
+  practice() {
+    const { car, track, volume } = this.saved;
+    return this.enter(({ track: t, drivers }) => new RaceSession(this.stage, t, drivers, 0, null, volume, () => this.open('menu')), [{ slot: 0, name: 'You', car, me: true }], track);
+  }
+  private endSession() {
+    this.session?.dispose();
+    this.session = null;
+    this.showroom.show(true);
+  }
+  leaveSession() {
+    this.dialog = null;
+    if (this.lobby) this.leaveLobby();
+    this.endSession();
+    this.changed();
+    void this.showCar();
+  }
+
+  // Lobby ---------------------------------------------------------------------------------------
+  get isHost() { return !!this.lobby && this.lobby.hostId === this.net?.id; }
+  get self() { return this.lobby?.players.find((p) => p.id === this.net?.id); }
+  createLobby(password: string) { this.connect((name) => ({ t: 'create', name, car: this.saved.car, password: password || undefined })); }
+  joinLobby(code: string, password: string) { this.inviteCode = code; this.connect((name) => ({ t: 'join', code, name, car: this.saved.car, password: password || undefined })); }
+
+  private connect(first: (name: string) => Parameters<NetClient['open']>[0]) {
+    this.net?.close();
+    this.connecting = true;
+    this.needsPassword = false;
+    this.reported = -1;
+    const net: NetClient = new NetClient({
+      state: (s) => this.lobbyState(net, s),
+      joined: () => {
+        this.connecting = false;
+        history.replaceState(null, '', `#${net.code}`);
+        if (this.lobby?.hostId === net.id && this.lobby.phase === 'lobby' && this.lobby.players.length === 1) this.setLobby({ track: this.saved.track });
+      },
+      race: () => void this.startOnline(net),
+      car: (slot, s) => this.session?.receive(slot, s),
+      reconnecting: (on) => { this.reconnecting = on; this.changed(); },
+      error: (code, message) => {
+        this.connecting = false;
+        if (code === 'password') this.needsPassword = true;
+        if (this.lobby && (code === 'kicked' || code === 'expired')) { this.dropLobby(); this.endSession(); }
+        this.say(message);
+      },
+    });
+    this.net = net;
+    this.sync = new ContentSync(() => net, () => this.reportLoading(), (key, message) => {
+      this.say(message);
+      if (key === this.saved.car.key) this.chooseCar(this.cars[0]!);
+      if (this.isHost && key === this.lobby?.settings.track.key) this.setLobby({ track: DEFAULTS.track });
+    });
+    net.open(first(this.saved.name.trim() || 'Driver'));
+    this.changed();
+  }
+  private lobbyState(net: NetClient, s: LobbyState) {
+    if (net !== this.net) return;
+    const before = this.lobby;
+    this.lobby = s;
+    this.sync!.update(s, net.id);
+    if (before) for (const p of before.players) if (!s.players.some((x) => x.id === p.id)) this.session?.dropDriver(p.slot);
+    if (this.session && s.phase !== 'race' && !this.loadingRace) { this.dialog = null; this.endSession(); }
+    this.changed();
+  }
+  private reportLoading() {
+    const p = this.sync!.progress;
+    if (Math.abs(p - this.reported) > 0.02 || (p === 1 && this.reported !== 1) || this.self?.loading !== p && p === 1) { this.reported = p; this.net?.send({ t: 'loading', value: p }); }
+    this.changed();
+  }
+  setLobby(change: Partial<LobbyState['settings']>) { if (this.lobby) this.net?.send({ t: 'settings', settings: { ...this.lobby.settings, ...change } }); }
+
+  private async startOnline(net: NetClient) {
+    const s = this.lobby!, id = net.id;
+    const racers = s.players.filter((p) => p.racing).map((p) => ({ slot: p.slot, name: p.name, car: p.car, me: p.id === id }));
+    if (!racers.some((r) => r.me)) return;
+    const ok = await this.enter(({ track, drivers }) => new RaceSession(this.stage, track, drivers, s.settings.laps, {
+      now: () => net.now(),
+      sendState: (b) => net.sendState(b),
+      lap: (laps, best, total, finished) => net.send({ t: 'lap', laps, best, total, finished }),
+      startAt: () => this.lobby?.startAt ?? null,
+      collisions: s.settings.collisions,
+      offline: (slot) => this.lobby?.players.find((p) => p.slot === slot)?.connected === false,
+      status: () => `${Math.round(net.rtt)} ms`,
+    }, this.saved.volume, () => this.open('menu')), racers, s.settings.track);
+    if (!ok) { this.leaveLobby(); return; }
+    // The race may have been called off while we were loading.
+    if (this.lobby?.phase !== 'race') this.endSession();
+    else net.send({ t: 'gridded' });
+    this.changed();
+  }
+  private dropLobby() {
+    this.sync?.stop();
+    this.net?.close();
+    this.net = this.sync = this.lobby = null;
+    this.reconnecting = false;
+    this.inviteCode = '';
+    history.replaceState(null, '', location.pathname);
+  }
+  leaveLobby() { this.dropLobby(); this.changed(); }
+}

@@ -1,0 +1,214 @@
+import type { ComponentChildren } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { MAX_PLAYERS } from '../../shared/protocol.ts';
+import { parseAiLine } from '../ac/ailine.ts';
+import { resolveLayout } from '../ac/import.ts';
+import { isBuiltin } from '../builtin.ts';
+import { clock } from '../game/hud.ts';
+import type { Quality } from '../game/stage.ts';
+import * as library from '../library.ts';
+import type { App } from './app.ts';
+
+type P = { app: App };
+
+export function Root({ app }: P) {
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    let depth = 0;
+    const files = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+    const on: [string, (e: DragEvent) => void][] = [
+      ['dragenter', (e) => { if (files(e)) { depth++; setDragging(true); } }],
+      ['dragleave', () => { if (--depth <= 0) { depth = 0; setDragging(false); } }],
+      ['dragover', (e) => { if (files(e)) e.preventDefault(); }],
+      ['drop', (e) => { if (!files(e)) return; e.preventDefault(); depth = 0; setDragging(false); if (!app.session) void app.importDrop(e.dataTransfer!); }],
+    ];
+    for (const [t, f] of on) addEventListener(t, f as EventListener);
+    return () => { for (const [t, f] of on) removeEventListener(t, f as EventListener); };
+  }, []);
+  return <>
+    {app.session ? <HudMount app={app} /> : <main class="menu">
+      <section class="panel">
+        <h1>Raging<br />Browser GP</h1>
+        {app.lobby ? <Lobby app={app} /> : <Home app={app} />}
+        <footer><button class="link" onClick={() => app.open('settings')}>Settings</button><Keys /></footer>
+      </section>
+      <CarBar app={app} />
+    </main>}
+    {app.dialog === 'cars' && <Garage app={app} kind="car" />}
+    {app.dialog === 'tracks' && <Garage app={app} kind="track" />}
+    {app.dialog === 'settings' && <Modal app={app} title="Settings"><Settings app={app} /></Modal>}
+    {app.dialog === 'menu' && <Modal app={app} title="Paused" note={app.lobby ? 'The race carries on while this is open.' : undefined}>
+      <Settings app={app} />
+      <div class="row">
+        <button class="primary" onClick={() => app.open(null)}>Keep driving</button>
+        {!app.lobby && <button onClick={() => void app.practice()}>Restart</button>}
+        <button onClick={() => app.leaveSession()}>{app.lobby ? 'Leave race and lobby' : 'Back to menu'}</button>
+      </div>
+    </Modal>}
+    {app.busy && !app.dialog && <div class="busy" role="status"><p>{app.busy.text}</p><progress value={app.busy.f || undefined} max={1} /></div>}
+    {app.reconnecting && <p class="banner">Connection lost. Reconnecting…</p>}
+    {dragging && !app.session && <div class="drop"><p>Drop cars or tracks to add them</p></div>}
+    {app.toast && !app.dialog && <p class="toast" role="status">{app.toast}</p>}
+  </>;
+}
+
+const Keys = () => <p class="keys"><kbd>↑↓←→</kbd> or <kbd>WASD</kbd> drive, <kbd>Space</kbd> handbrake, <kbd>R</kbd> reset, <kbd>C</kbd> camera, <kbd>B</kbd> look back</p>;
+
+function HudMount({ app }: P) {
+  const ref = useRef<HTMLDivElement>(null), hud = app.session!.hud;
+  useEffect(() => { ref.current!.replaceChildren(hud.el); }, [hud]);
+  return <div ref={ref} />;
+}
+
+function Home({ app }: P) {
+  const [code, setCode] = useState(app.inviteCode), [password, setPassword] = useState(''), [mode, setMode] = useState<'join' | 'create'>(app.inviteCode ? 'join' : 'create');
+  return <>
+    <label class="field">Driver name<input value={app.saved.name} maxLength={20} placeholder="Driver" autocomplete="nickname" onInput={(e) => app.setName(e.currentTarget.value)} /></label>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected={mode === 'create'} onClick={() => setMode('create')}>New lobby</button>
+      <button role="tab" aria-selected={mode === 'join'} onClick={() => setMode('join')}>Join a friend</button>
+    </div>
+    <form onSubmit={(e) => { e.preventDefault(); mode === 'create' ? app.createLobby(password) : app.joinLobby(code, password); }}>
+      {mode === 'join' && <label class="field">Lobby code<input class="code" value={code} maxLength={6} required minLength={6} autocomplete="off" spellcheck={false}
+        onInput={(e) => setCode(e.currentTarget.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} /></label>}
+      {(mode === 'create' || app.needsPassword) && <label class="field">Password{mode === 'create' && ' (optional)'}<input value={password} maxLength={64} autocomplete="off" onInput={(e) => setPassword(e.currentTarget.value)} /></label>}
+      <button class="primary wide" disabled={app.connecting}>{app.connecting ? 'Connecting…' : mode === 'create' ? 'Create private lobby' : 'Join lobby'}</button>
+    </form>
+    <div class="solo">
+      <h2>Practice alone</h2>
+      <TrackRow app={app} choice={app.saved.track} onPick={() => app.open('tracks')} />
+      <button class="wide" onClick={() => void app.practice()}>Drive</button>
+    </div>
+  </>;
+}
+
+function TrackRow({ app, choice, onPick }: P & { choice: App['saved']['track']; onPick?: () => void }) {
+  const known = app.tracks.find((t) => t.key === choice.key);
+  return <div class="trackrow">
+    <Outline key={choice.key + choice.layout} id={choice.key} layout={choice.layout} />
+    <div><b>{choice.name}</b><span>{known?.manifest.layouts?.find((l) => l.id === choice.layout)?.length}</span></div>
+    {onPick && <button onClick={onPick}>Change</button>}
+  </div>;
+}
+
+function Lobby({ app }: P) {
+  const l = app.lobby!, me = app.self, host = app.isHost, sync = app.sync!;
+  const [copied, setCopied] = useState(false);
+  const link = `${location.origin}/#${l.code}`;
+  const waiting = l.players.filter((p) => p.id !== l.hostId && !p.ready && p.connected).length;
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1800); }
+    catch { app.say(`Share this link: ${link}`); } // clipboard needs https
+  };
+  if (l.phase === 'results') return <Results app={app} />;
+  return <>
+    <div class="invite"><div><span>Lobby code</span><b>{l.code}</b></div><button onClick={copy}>{copied ? 'Link copied' : 'Copy invite link'}</button></div>
+    <h2>Drivers <span>{l.players.length} of {MAX_PLAYERS}</span></h2>
+    <ul class="drivers">{l.players.map((p) => <li key={p.id} class={p.id === me?.id ? 'me' : ''}>
+      <div><b>{p.name}</b><span>{p.car.name}</span></div>
+      <em class={p.ready ? 'ok' : ''}>{!p.connected ? 'Offline' : p.loading < 1 ? `Getting mods ${Math.round(p.loading * 100)}%` : p.id === l.hostId ? 'Host' : p.ready ? 'Ready' : 'Not ready'}</em>
+      {host && p.id !== me?.id && <button class="link" aria-label={`Remove ${p.name}`} onClick={() => app.net!.send({ t: 'kick', id: p.id })}>Remove</button>}
+    </li>)}</ul>
+    <h2>Race</h2>
+    <TrackRow app={app} choice={l.settings.track} onPick={host ? () => app.open('tracks') : undefined} />
+    <div class="options">
+      <span>Laps</span>
+      {host ? <div class="stepper"><button aria-label="Fewer laps" disabled={l.settings.laps <= 1} onClick={() => app.setLobby({ laps: l.settings.laps - 1 })}>−</button><b>{l.settings.laps}</b><button aria-label="More laps" disabled={l.settings.laps >= 99} onClick={() => app.setLobby({ laps: l.settings.laps + 1 })}>+</button></div> : <b>{l.settings.laps}</b>}
+      <span>Car contact</span>
+      {host ? <button class="switch" role="switch" aria-checked={l.settings.collisions} onClick={() => app.setLobby({ collisions: !l.settings.collisions })}>{l.settings.collisions ? 'On' : 'Off'}</button> : <b>{l.settings.collisions ? 'On' : 'Off'}</b>}
+    </div>
+    {sync.uploading && <p class="hint">Sending your mod to the lobby</p>}
+    {l.phase === 'race' ? <p class="hint">A race is under way. You can join the next one.</p> : host
+      ? <button class="primary wide" disabled={waiting > 0 || !sync.ready} onClick={() => app.net!.send({ t: 'start' })}>{waiting ? `Waiting for ${waiting} driver${waiting > 1 ? 's' : ''}` : 'Start race'}</button>
+      : <button class={`wide ${me?.ready ? '' : 'primary'}`} disabled={!sync.ready} onClick={() => app.net!.send({ t: 'ready', ready: !me?.ready })}>{!sync.ready ? `Getting mods ${Math.round(sync.progress * 100)}%` : me?.ready ? 'Not ready after all' : 'Ready'}</button>}
+    <button class="link" onClick={() => app.leaveLobby()}>Leave lobby</button>
+  </>;
+}
+
+function Results({ app }: P) {
+  const l = app.lobby!, best = Math.min(...l.results.map((r) => r.bestLap ?? Infinity)), first = l.results[0]?.time;
+  return <>
+    <h2>Results <span>{l.settings.track.name}</span></h2>
+    <ol class="results">{l.results.map((r, i) => <li key={r.id} class={r.id === app.net?.id ? 'me' : ''}>
+      <i>{i + 1}</i><div><b>{r.name}</b><span>{r.car}</span></div>
+      <div class="times"><b>{r.time === null ? 'Not finished' : i && first ? `+${(r.time - first).toFixed(3)}` : clock(r.time)}</b><span class={r.bestLap === best ? 'fastest' : ''}>Best {clock(r.bestLap)}</span></div>
+    </li>)}</ol>
+    {app.isHost ? <button class="primary wide" onClick={() => app.net!.send({ t: 'back' })}>Back to lobby</button> : <p class="hint">Waiting for the host to open the next race</p>}
+    <button class="link" onClick={() => app.leaveLobby()}>Leave lobby</button>
+  </>;
+}
+
+function CarBar({ app }: P) {
+  const { car } = app.saved, e = app.cars.find((c) => c.key === car.key), s = e?.manifest.specs, skins = e?.manifest.skins ?? [];
+  return <section class="carbar" aria-label="Your car">
+    <div class="carname"><h2>{car.name}</h2>{s && <p>{Math.round(s.power / 745.7)} hp, {Math.round(s.mass)} kg, {s.drive}, {Math.round(s.topSpeed * 3.6)} km/h</p>}</div>
+    {skins.length > 1 && <label class="field">Livery<select value={car.skin} onChange={(ev) => app.chooseCar(e!, ev.currentTarget.value)}>{skins.map((k) => <option key={k} value={k}>{k.replace(/_/g, ' ')}</option>)}</select></label>}
+    <button onClick={() => app.open('cars')}>Change car</button>
+  </section>;
+}
+
+function Garage({ app, kind }: P & { kind: 'car' | 'track' }) {
+  const list = kind === 'car' ? app.cars : app.tracks, files = useRef<HTMLInputElement>(null), folder = useRef<HTMLInputElement>(null);
+  const [removing, setRemoving] = useState('');
+  useEffect(() => { folder.current!.webkitdirectory = true; }, []);
+  const picked = (e: Event & { currentTarget: HTMLInputElement }) => { const f = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ''; if (f.length) void app.importFiles(f); };
+  return <Modal app={app} title={kind === 'car' ? 'Cars' : 'Tracks'} wide>
+    <div class="import">
+      <div><b>Add Assetto Corsa mods</b><p>Drop a .zip, .7z or .rar here, or the unpacked mod folder. Mods stay in this browser, and only go to a lobby when you race them there.</p></div>
+      <button class="primary" onClick={() => files.current!.click()}>Choose files</button><button onClick={() => folder.current!.click()}>Choose folder</button>
+      <input ref={files} type="file" hidden multiple accept=".zip,.7z,.rar,.kn5" onChange={picked} /><input ref={folder} type="file" hidden onChange={picked} />
+    </div>
+    <ul class="mods">{list.map((e) => {
+      const layouts = e.manifest.layouts ?? [];
+      return <li key={e.key}>
+        {kind === 'track' && <Outline id={e.key} layout={layouts[0]?.id ?? ''} />}
+        <div class="modname"><b>{e.manifest.name}</b><span>{[e.manifest.author, e.size ? `${Math.max(1, Math.round(e.size / 1048576))} MB` : 'Included'].filter(Boolean).join(', ')}</span></div>
+        <div class="row">
+          {kind === 'car' ? <button aria-pressed={app.saved.car.key === e.key} onClick={() => { app.chooseCar(e); app.open(null); }}>{app.saved.car.key === e.key ? 'Selected' : 'Select'}</button>
+            : layouts.map((l) => { const on = app.saved.track.key === e.key && app.saved.track.layout === l.id; return <button key={l.id} aria-pressed={on} onClick={() => app.chooseTrack(e, l.id)}>{layouts.length > 1 ? l.name : on ? 'Selected' : 'Select'}</button>; })}
+          {!isBuiltin(e.key) && <button class="link" onClick={() => (removing === e.key ? void app.removeMod(e) : setRemoving(e.key))}>{removing === e.key ? 'Really remove?' : 'Remove'}</button>}
+        </div>
+      </li>;
+    })}</ul>
+  </Modal>;
+}
+
+function Settings({ app }: P) {
+  return <div class="settings">
+    <label class="field">Graphics<select value={app.saved.quality} onChange={(e) => app.setQuality(e.currentTarget.value as Quality)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    <label class="field">Volume<input type="range" min={0} max={1} step={0.05} value={app.saved.volume} onInput={(e) => app.setVolume(Number(e.currentTarget.value))} /></label>
+    <p class="hint">Resolution adjusts by itself to keep the frame rate up.</p>
+  </div>;
+}
+
+function Modal({ app, title, note, wide, children }: P & { title: string; note?: string; wide?: boolean; children: ComponentChildren }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current!.showModal(); }, []);
+  return <dialog ref={ref} class={wide ? 'wide' : ''} aria-label={title} onCancel={(e) => { e.preventDefault(); app.open(null); }} onClick={(e) => { if (e.target === ref.current) app.open(null); }}>
+    <div class="sheet"><header><h2>{title}</h2><button class="link" onClick={() => app.open(null)}>Close</button></header>{note && <p class="hint">{note}</p>}
+      {(app.busy || app.toast) && <p class="inline" role="status">{app.busy?.text ?? app.toast}</p>}{children}</div>
+  </dialog>;
+}
+
+/** Track shape from the AI line. */
+const shapes = new Map<string, Promise<string>>();
+async function shape(id: string, layout: string): Promise<string> {
+  const pack = await library.get(id), ai = pack && (await resolveLayout(pack, layout)).ai;
+  if (!ai) return '';
+  const { x, z } = parseAiLine(ai), step = Math.max(1, Math.floor(x.length / 160));
+  const minX = Math.min(...x), maxX = Math.max(...x), minZ = Math.min(...z), maxZ = Math.max(...z), k = 52 / Math.max(maxX - minX, maxZ - minZ, 1);
+  let d = '';
+  for (let i = 0; i < x.length; i += step) d += `${d ? 'L' : 'M'}${(32 - (x[i]! - (minX + maxX) / 2) * k).toFixed(1)} ${(32 - (z[i]! - (minZ + maxZ) / 2) * k).toFixed(1)}`;
+  return `${d}Z`;
+}
+function Outline({ id, layout }: { id: string; layout: string }) {
+  const [d, setD] = useState('');
+  useEffect(() => {
+    const key = `${id}|${layout}`;
+    let live = true, p = shapes.get(key);
+    if (!p) shapes.set(key, (p = shape(id, layout).catch(() => '')));
+    void p.then((v) => { if (!v) shapes.delete(key); if (live) setD(v); });
+    return () => { live = false; };
+  }, [id, layout]);
+  return <svg class="outline" viewBox="0 0 64 64" aria-hidden="true">{d && <path d={d} />}</svg>;
+}

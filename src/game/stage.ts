@@ -1,0 +1,120 @@
+import * as THREE from 'three';
+import { gpuSupport, type GpuSupport, type TextureLimits } from '../ac/materials.ts';
+import { CarView } from './view.ts';
+
+export type Quality = 'low' | 'medium' | 'high';
+interface Preset { pixelRatio: number; shadows: number; texture: number; anisotropy: number; far: number }
+const PRESETS: Record<Quality, Preset> = {
+  low: { pixelRatio: 1, shadows: 0, texture: 512, anisotropy: 2, far: 1500 },
+  medium: { pixelRatio: 1.5, shadows: 1024, texture: 1024, anisotropy: 4, far: 3000 },
+  high: { pixelRatio: 2, shadows: 2048, texture: 2048, anisotropy: 8, far: 5000 },
+};
+const HORIZON = 0xc9d6dc;
+const SUN = new THREE.Vector3(0.45, 0.72, 0.35).normalize();
+
+/** Owns the renderer, sky, lights and the frame-rate governor. */
+export class Stage {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(60, 1, 0.3, 5000);
+  readonly gpu: GpuSupport;
+  quality: Quality;
+  private sun = new THREE.DirectionalLight(0xfff1dc, 3);
+  private sky: THREE.Mesh;
+  private scale = 1;
+  private slow = 0;
+  private fast = 0;
+  private holdUntil = 0;
+  private frame = 1 / 60;
+  private size = { w: 0, h: 0 };
+
+  constructor(canvas: HTMLCanvasElement, quality: Quality) {
+    this.quality = quality;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.gpu = gpuSupport(this.renderer.getContext());
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
+      uniforms: { sun: { value: SUN }, low: { value: new THREE.Color(HORIZON) }, high: { value: new THREE.Color(0x3f78b8) } },
+      vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * vec4(mat3(modelViewMatrix) * position, 1.0); }',
+      fragmentShader: `varying vec3 d; uniform vec3 sun, low, high; void main() { vec3 n = normalize(d); float s = max(dot(n, sun), 0.0);
+        gl_FragColor = vec4(mix(low, high, pow(max(n.y, 0.0), 0.55)) + vec3(1.0, 0.85, 0.6) * (pow(s, 900.0) * 6.0 + pow(s, 14.0) * 0.22), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    }));
+    this.sky.frustumCulled = false;
+    this.sky.renderOrder = -10;
+    this.scene.add(this.sky, new THREE.HemisphereLight(0xcfe2f2, 0x6f6a5c, 1.7), this.sun, this.sun.target);
+    this.scene.fog = new THREE.Fog(HORIZON, 300, 3000);
+
+    // Reflections come from the same sky, rendered once.
+    const pmrem = new THREE.PMREMGenerator(this.renderer), env = new THREE.Scene();
+    const dome = this.sky.clone();
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 24).rotateX(-Math.PI / 2).translate(0, -1.5, 0), new THREE.MeshBasicMaterial({ color: 0x4c4f4e }));
+    env.add(dome, floor);
+    this.scene.environment = pmrem.fromScene(env, 0.01, 0.1, 100).texture;
+    this.scene.environmentIntensity = 0.75;
+    this.setQuality(quality);
+  }
+  get limits(): TextureLimits {
+    const p = PRESETS[this.quality];
+    return { maxSize: p.texture, anisotropy: Math.min(p.anisotropy, this.renderer.capabilities.getMaxAnisotropy()) };
+  }
+  setQuality(q: Quality) {
+    this.quality = q;
+    const p = PRESETS[q], s = this.sun.shadow;
+    this.camera.far = p.far;
+    (this.scene.fog as THREE.Fog).near = p.far * 0.12;
+    (this.scene.fog as THREE.Fog).far = p.far * 0.95;
+    CarView.blobs = !p.shadows;
+    this.renderer.shadowMap.enabled = this.sun.castShadow = p.shadows > 0;
+    if (p.shadows) {
+      s.mapSize.set(p.shadows, p.shadows);
+      s.map?.dispose();
+      s.map = null;
+      Object.assign(s.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 10, far: 420 });
+      s.camera.updateProjectionMatrix();
+      s.bias = -0.0004;
+      s.normalBias = 0.06;
+    }
+    this.scale = 1;
+    this.size.w = 0;
+    this.scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
+  }
+
+  /** Lowers resolution when frames run long and carefully tries higher again later. */
+  private govern(dt: number, now: number) {
+    if (dt > 0.2 || document.hidden) return; // tab switch or loading hitch
+    this.frame += (dt - this.frame) * 0.05;
+    this.slow = this.frame > 1 / 52 ? this.slow + dt : 0;
+    this.fast = this.frame < 1 / 57 ? this.fast + dt : 0;
+    if (this.slow > 0.8 && this.scale > 0.45) {
+      this.scale = Math.max(0.45, this.scale - (this.frame > 1 / 35 ? 0.2 : 0.1));
+      this.slow = 0;
+      this.holdUntil = now + 20_000;
+    } else if (this.fast > 4 && now > this.holdUntil && this.scale < 1) {
+      this.scale = Math.min(1, this.scale + 0.1);
+      this.fast = 0;
+    }
+  }
+  get fps() { return Math.round(1 / this.frame); }
+
+  render(dt: number, focus: THREE.Vector3) {
+    this.govern(dt, performance.now());
+    const canvas = this.renderer.domElement, ratio = Math.min(devicePixelRatio, PRESETS[this.quality].pixelRatio) * this.scale;
+    const w = Math.max(1, Math.round(canvas.clientWidth * ratio)), h = Math.max(1, Math.round(canvas.clientHeight * ratio));
+    if (w !== this.size.w || h !== this.size.h) {
+      this.size = { w, h };
+      this.renderer.setSize(w, h, false);
+      this.camera.aspect = w / h;
+    }
+    this.camera.updateProjectionMatrix();
+    // Move the shadow frustum in whole texels so shadow edges do not crawl.
+    const texel = 110 / (PRESETS[this.quality].shadows || 1024);
+    this.sun.target.position.set(Math.round(focus.x / texel) * texel, Math.round(focus.y / texel) * texel, Math.round(focus.z / texel) * texel);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(SUN, 200);
+    this.renderer.render(this.scene, this.camera);
+  }
+}

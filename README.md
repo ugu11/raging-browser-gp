@@ -1,0 +1,75 @@
+# Raging Browser GP
+
+A racing game for the browser. Bring your own Assetto Corsa cars and tracks, open a private lobby, send the link to your friends and race.
+
+## Run it
+
+Needs Node 22.18 or newer.
+
+```sh
+npm install
+npm run build
+npm start          # http://localhost:8080
+```
+
+For development, `npm run dev` starts the server and Vite with live reload (http://localhost:5173).
+
+Friends on your network can open `http://<your-ip>:8080`. To play over the internet, run it on any host with Node behind an HTTPS proxy that passes WebSockets through.
+
+## Driving
+
+| Key | |
+| --- | --- |
+| Arrow keys or WASD | Steer, accelerate, brake (hold brake when stopped to reverse) |
+| Space | Handbrake |
+| R | Back onto the track |
+| C | Change camera |
+| B | Look back |
+| Esc | Menu |
+
+Steering lock follows what the tyres can use at your speed, gears are automatic, and slides are partly caught for you. Gamepads work too.
+
+## Adding mods
+
+Open **Change car** or **Change** (track) and drop in a `.zip`, `.7z`, `.rar`, a bare `.kn5`, or an unpacked mod folder. One archive can hold several cars and tracks. Your own Assetto Corsa installation works as well: drop a folder from `content/cars` or `content/tracks`.
+
+Mods are stored in your browser. When you use one in a lobby it is sent to the server so the other drivers can fetch it. Only members of that lobby can download it, and it is deleted about an hour after the last lobby stops using it. Only share mods whose authors allow it.
+
+What is read from a mod:
+
+| | |
+| --- | --- |
+| Models | KN5 versions 4 to 6, with DDS, PNG and JPG textures |
+| Tracks | Layouts (`models_*.ini`), surfaces, grid slots, timing gates, the AI line for laps and the minimap |
+| Cars | Liveries, wheels, power, weight and top speed from `ui_car.json`; more from an unpacked `data` folder |
+
+Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_car.json` are used instead), FMOD sound (engine sound is synthesised), animations, and Custom Shaders Patch extras. Normal maps are ignored to keep things fast.
+
+## Settings
+
+Environment variables for the server:
+
+| Variable | Default | |
+| --- | --- | --- |
+| `PORT` | 8080 | |
+| `DATA_DIR` | `./data` | Temporary mod storage |
+| `MAX_MOD_MB` | 1024 | Largest single mod |
+| `MAX_STORE_MB` | 20480 | Total mod storage |
+| `MOD_TTL_MINUTES` | 60 | How long unused mods are kept |
+| `TRUST_PROXY` | off | Set to `1` behind a reverse proxy so join throttling sees real addresses |
+
+## How it fits together
+
+- `src/ac`: Assetto Corsa file formats, mod import, and turning models into merged geometry plus a collision tree
+- `src/game`: car physics (fixed 120 Hz), lap tracking, cameras, HUD, sound, rendering with automatic resolution scaling
+- `src/net`, `server`, `shared`: lobbies, 30 Hz car state relay, mod transfer
+- `src/builtin.ts`: generates the starter car and track as real KN5 mods
+
+Each browser simulates its own car and reports its own laps, so races are built for friends, not for strangers who might cheat.
+
+## Tests
+
+```sh
+npm test                          # formats, physics, laps, lobby server
+npm run build && npm run test:e2e # two browsers run a whole race (needs Chrome)
+```

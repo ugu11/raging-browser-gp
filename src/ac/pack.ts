@@ -1,0 +1,70 @@
+/**
+ * A "pack" is one car or track with only the files the game needs, stored as a single blob:
+ *   "RBGPACK1" | uint32 LE manifest length | manifest JSON | file bytes back to back
+ * Files are read lazily through Blob.slice, so a 500 MB track never has to sit in memory twice.
+ */
+export interface CarSpecs {
+  mass: number;
+  /** watts */
+  power: number;
+  /** m/s */
+  topSpeed: number;
+  drive: 'RWD' | 'FWD' | 'AWD';
+  gears: number;
+  maxRpm: number;
+  /** Driver eye position in car space, when the mod exposes it. */
+  eye?: [number, number, number];
+  wheelRadius?: [number, number];
+}
+export interface Layout { id: string; name: string; length?: string }
+export interface Manifest {
+  kind: 'car' | 'track';
+  id: string;
+  name: string;
+  author?: string;
+  specs?: CarSpecs;
+  layouts?: Layout[];
+  skins?: string[];
+  files: [path: string, size: number][];
+}
+
+const MAGIC = 'RBGPACK1';
+
+export class Pack {
+  readonly manifest: Manifest;
+  readonly blob: Blob;
+  private index = new Map<string, [number, number]>();
+  private constructor(manifest: Manifest, blob: Blob, start: number) {
+    this.manifest = manifest;
+    this.blob = blob;
+    for (const [path, size] of manifest.files) {
+      this.index.set(path.toLowerCase(), [start, size]);
+      start += size;
+    }
+    if (start !== blob.size) throw new Error('Content pack is truncated');
+  }
+  static async open(blob: Blob): Promise<Pack> {
+    const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+    if (new TextDecoder().decode(head.subarray(0, 8)) !== MAGIC) throw new Error('Not a content pack');
+    const len = new DataView(head.buffer).getUint32(8, true);
+    if (len > 8e6) throw new Error('Content pack manifest is too large');
+    const m = JSON.parse(await blob.slice(12, 12 + len).text()) as Manifest;
+    if ((m.kind !== 'car' && m.kind !== 'track') || !Array.isArray(m.files)) throw new Error('Bad content pack manifest');
+    return new Pack(m, blob, 12 + len);
+  }
+  static build(manifest: Omit<Manifest, 'files'>, files: { path: string; data: Blob | Uint8Array<ArrayBuffer> }[]): Pack {
+    const full: Manifest = { ...manifest, files: files.map((f) => [f.path, f.data instanceof Blob ? f.data.size : f.data.length]) };
+    const json = new TextEncoder().encode(JSON.stringify(full));
+    const head = new Uint8Array(12);
+    head.set(new TextEncoder().encode(MAGIC));
+    new DataView(head.buffer).setUint32(8, json.length, true);
+    return new Pack(full, new Blob([head, json, ...files.map((f) => f.data)]), 12 + json.length);
+  }
+  get paths() { return this.manifest.files.map((f) => f[0]); }
+  has(path: string) { return this.index.has(path.toLowerCase()); }
+  file(path: string): Blob | undefined {
+    const e = this.index.get(path.toLowerCase());
+    return e && this.blob.slice(e[0], e[0] + e[1]);
+  }
+  async read(path: string): Promise<ArrayBuffer | undefined> { return this.file(path)?.arrayBuffer(); }
+}

@@ -1,0 +1,124 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtemp } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ContentStore } from '../server/content.ts';
+import { LobbyManager, timing } from '../server/lobby.ts';
+import { decodeState, encodeState, type ClientMessage, type LobbyState, type ServerMessage } from '../shared/protocol.ts';
+
+const car = { key: 'builtin-car', name: 'Starter GT' };
+Object.assign(timing, { reconnectMs: 60, lightsMs: 20, finishWaitMs: 60 });
+
+function client(m: LobbyManager, ip = '1.1.1.1') {
+  const inbox: ServerMessage[] = [], frames: Uint8Array[] = [];
+  const s = m.connect({ send: (d) => { typeof d === 'string' ? inbox.push(JSON.parse(d)) : frames.push(d); }, close() {}, buffered: () => 0 }, ip);
+  const last = <T extends ServerMessage['t']>(t: T) => inbox.findLast((x) => x.t === t) as Extract<ServerMessage, { t: T }>;
+  return {
+    frames, last, close: () => s.close(), binary: s.binary, send: (msg: ClientMessage) => s.text(JSON.stringify(msg)),
+    get state(): LobbyState { return (inbox.findLast((x) => x.t === 'state' || x.t === 'joined') as { state: LobbyState }).state; },
+  };
+}
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+function pair(password?: string) {
+  const m = new LobbyManager(), a = client(m), b = client(m);
+  a.send({ t: 'create', name: 'Ana', car, password });
+  b.send({ t: 'join', code: a.state.code, name: 'Ana', car, password });
+  return { m, a, b, code: a.state.code };
+}
+
+describe('private lobbies', () => {
+  it('needs the code and password, and throttles guessing', () => {
+    const { m, code } = pair('secret'), c = client(m, '9.9.9.9');
+    c.send({ t: 'join', code: 'ZZZZZZ', name: 'x', car });
+    expect(c.last('error').code).toBe('not-found');
+    c.send({ t: 'join', code, name: 'x', car, password: 'nope' });
+    expect(c.last('error').code).toBe('password');
+    for (let i = 0; i < 20; i++) c.send({ t: 'join', code, name: 'x', car, password: `${i}` });
+    c.send({ t: 'join', code, name: 'x', car, password: 'secret' });
+    expect(c.last('error').code).toBe('slow-down');
+    expect(c.last('joined')).toBeUndefined();
+  });
+  it('gives settings, kicking and starting to the host only', () => {
+    const { a, b } = pair();
+    expect(b.state.players.map((p) => p.name)).toEqual(['Ana', 'Ana 2']);
+    b.send({ t: 'settings', settings: { ...b.state.settings, laps: 9 } });
+    expect(a.state.settings.laps).toBe(3);
+    a.send({ t: 'start' });
+    expect(a.state.phase).toBe('lobby'); // Bo is not ready
+    a.send({ t: 'kick', id: b.last('joined').id });
+    expect(b.last('error').code).toBe('kicked');
+    expect(a.state.players).toHaveLength(1);
+  });
+  it('keeps a dropped seat briefly, then hands the lobby over and cleans up', async () => {
+    const { m, a, b, code } = pair();
+    b.close();
+    expect(a.state.players[1]!.connected).toBe(false);
+    const again = client(m);
+    again.send({ t: 'resume', code, token: b.last('joined').token });
+    expect(a.state.players[1]!.connected).toBe(true);
+    a.close();
+    await wait(90);
+    expect(again.state.hostId).toBe(b.last('joined').id);
+    again.send({ t: 'leave' });
+    expect(m.lobbies.size).toBe(0);
+  });
+  it('runs a race: lights, relay, unfinished drivers, results', async () => {
+    const { a, b } = pair();
+    b.send({ t: 'ready', ready: true });
+    a.send({ t: 'start' });
+    a.send({ t: 'gridded' });
+    expect(a.state.startAt).toBeNull();
+    b.send({ t: 'gridded' });
+    expect(a.state.startAt).toBeGreaterThan(0);
+    const s = { time: 5, x: 1.5, y: 2, z: -3, qx: 0, qy: 1, qz: 0, qw: 0, vx: 50, vy: 0, vz: -1, steer: 0.3, rpm: 4000, gear: -1, braking: true, sliding: false, throttle: true, progress: 0.5 };
+    b.binary(new Uint8Array(encodeState(s)));
+    await wait(60);
+    const got = decodeState(new DataView(a.frames[0]!.buffer), 1)!;
+    expect(a.frames[0]![0]).toBe(1);
+    expect(got).toMatchObject({ x: 1.5, z: -3, vx: 50, rpm: 4000, gear: -1, braking: true, throttle: true, progress: 0.5 });
+    expect(b.frames).toHaveLength(0);
+    a.send({ t: 'lap', laps: 3, best: 60, total: 190, finished: true });
+    await wait(90);
+    expect(a.state.phase).toBe('results');
+    expect(a.state.results.map((r) => r.time)).toEqual([190, null]);
+  });
+  it('ignores malformed input', () => {
+    const { a } = pair();
+    for (const bad of ['', 'null', '[]', '{"t":"settings"}', '{"t":"car","car":{"key":"../../etc"}}', '{"t":"lap","laps":"x"}']) a.send(bad as never);
+    expect(a.state.players[0]!.car.key).toBe('builtin-car');
+  });
+});
+
+describe('mod sharing', () => {
+  const lobbies = new LobbyManager();
+  let http: Server, base = '';
+  beforeAll(async () => {
+    const store = new ContentStore(await mkdtemp(join(tmpdir(), 'rbgp-')), lobbies, { file: 1000, total: 1500, ttl: 1000 });
+    await store.open();
+    http = createServer((q, r) => void store.handle(q, r, q.url!.slice(1)));
+    await new Promise<void>((ok) => http.listen(0, ok));
+    base = `http://localhost:${(http.address() as AddressInfo).port}`;
+  });
+  afterAll(() => { http.close(); });
+  it('only serves lobby members, only what the lobby uses, only if the hash matches', async () => {
+    const a = client(lobbies), out = client(lobbies);
+    a.send({ t: 'create', name: 'a', car });
+    out.send({ t: 'create', name: 'b', car });
+    const auth = (c: typeof a) => ({ 'x-lobby': c.state.code, 'x-token': c.last('joined').token });
+    const data = randomBytes(900), key = createHash('sha256').update(data).digest('hex');
+    const put = (k: string, body: Buffer, headers = auth(a)) => fetch(`${base}/${k}`, { method: 'PUT', body: new Uint8Array(body), headers }).then((r) => r.status);
+    expect(await put(key, data, { 'x-lobby': 'NOPE22', 'x-token': 'x' })).toBe(403);
+    expect(await put('0'.repeat(64), data)).toBe(400);
+    expect(await put(key, data)).toBe(201);
+    expect(await put(createHash('sha256').update('big').digest('hex'), randomBytes(1001))).toBe(413);
+    expect(await put(createHash('sha256').update('more').digest('hex'), randomBytes(800))).toBe(507);
+    const get = (c: typeof a) => fetch(`${base}/${key}`, { headers: auth(c) });
+    expect((await get(a)).status).toBe(403);
+    a.send({ t: 'car', car: { key, name: 'Mod' } });
+    expect(Buffer.from(await (await get(a)).arrayBuffer())).toEqual(data);
+    expect((await get(out)).status).toBe(403);
+  });
+});

@@ -1,0 +1,116 @@
+import { zipSync } from 'fflate';
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { parseAiLine, writeAiLine } from '../src/ac/ailine.ts';
+import { openArchive } from '../src/ac/archive.ts';
+import { decodeBlocks, parseDds } from '../src/ac/dds.ts';
+import { findRoots, importMods, resolveLayout } from '../src/ac/import.ts';
+import { parseKn5 } from '../src/ac/kn5.ts';
+import { writeKn5 } from '../src/ac/kn5-writer.ts';
+import { Pack } from '../src/ac/pack.ts';
+import { num, parseIni, parseLooseJson } from '../src/ac/text.ts';
+import { loadTrack, surfaceTable } from '../src/ac/track.ts';
+import { buildBuiltinCar, buildBuiltinTrack } from '../src/builtin.ts';
+import { gpu, limits } from './helpers.ts';
+
+const enc = (s: string) => new TextEncoder().encode(s);
+const kn5Of = async (p: Pack, path: string) => new Uint8Array((await p.read(path))!);
+const zipFile = (files: Record<string, Uint8Array>, name = 'mod.zip') => new File([zipSync(files, { level: 1 }) as Uint8Array<ArrayBuffer>], name);
+
+describe('formats', () => {
+  it('round-trips KN5 nodes, materials and meshes', () => {
+    const mat = { name: 'm', shader: 'ksPerPixel', blend: 1, alphaTested: true, props: { ksDiffuse: 0.5 }, samplers: { txDiffuse: 'a.dds' } };
+    const m = parseKn5(writeKn5([{ name: 'A.dds', data: new Uint8Array([1, 2, 3]) }], [mat], {
+      name: 'root', children: [{ name: 'child', matrix: new THREE.Matrix4().makeTranslation(1, 2, 3).elements, children: [
+        { name: '1ROAD', positions: [0, 0, 0, 0, 0, 1, 1, 0, 0], normals: [0, 1, 0, 0, 1, 0, 0, 1, 0], uvs: [0, 0, 0, 1, 1, 0], indices: [0, 1, 2], material: 0 }] }],
+    }).buffer);
+    expect(m.textures.get('a.dds')!.data).toEqual(new Uint8Array([1, 2, 3]));
+    expect(m.materials[0]).toEqual(mat);
+    const child = m.root.children[0]!;
+    expect([...child.matrix!.slice(12, 15)]).toEqual([1, 2, 3]);
+    expect([...child.children[0]!.mesh!.positions]).toEqual([0, 0, 0, 0, 0, 1, 1, 0, 0]);
+  });
+  it('rejects truncated and foreign files instead of reading garbage', async () => {
+    const good = await kn5Of(buildBuiltinCar(), 'starter.kn5');
+    expect(() => parseKn5(good.slice(0, good.length - 500).buffer)).toThrow();
+    expect(() => parseKn5(enc('hello world, not a model').buffer as ArrayBuffer)).toThrow(/KN5/);
+  });
+  it('reads AI lines with track widths', () => {
+    const line = parseAiLine(writeAiLine([0, 1, 2, 3, 4].map((i) => ({ x: i, y: 0, z: i * 2 })), 7).buffer);
+    expect(line.z[3]).toBe(6);
+    expect(line.left[2]).toBe(7);
+  });
+  it('decodes DXT1 blocks', () => {
+    const d = new Uint8Array(136), v = new DataView(d.buffer);
+    d.set(enc('DDS ')); d.set(enc('DXT1'), 84);
+    v.setUint32(12, 4, true); v.setUint32(16, 4, true); v.setUint32(80, 4, true);
+    v.setUint16(128, 0xf800, true); v.setUint16(130, 0x001f, true); d[132] = 0b01; // first pixel blue, rest red
+    const dds = parseDds(d);
+    const px = decodeBlocks(dds.mips[0]!, 'bc1');
+    expect([...px.slice(0, 8)]).toEqual([0, 0, 255, 255, 255, 0, 0, 255]);
+  });
+  it('tolerates the broken text files mods ship with', () => {
+    expect(parseLooseJson('{"name": "A\nB", "tags": ["x",],}')).toEqual({ name: 'A\nB', tags: ['x'] });
+    expect(parseIni('[BASIC]\nTOTALMASS=1200 ; kg\n// note\n[X]\nA=1').BASIC!.TOTALMASS).toBe('1200');
+    expect(num('1,250kg')).toBe(1250);
+    expect(num('4,2')).toBe(4.2);
+    expect(num('--')).toBeUndefined();
+  });
+  it('maps mesh names to surfaces', () => {
+    const t = surfaceTable(parseIni('[SURFACE_0]\nKEY=ROAD-WET\nFRICTION=0.8\n[SURFACE_1]\nKEY=TRAP\nFRICTION=0.7\nDAMPING=0.1\nIS_VALID_TRACK=0'));
+    const of = (n: string) => t.surfaces[t.find(n)]!;
+    expect(of('1ROAD-WET_01').grip).toBe(0.8);
+    expect(of('01GRASS_a').kind).toBe('grass');
+    expect(of('12TRAP').kind).toBe('sand');
+    expect(of('1WHATEVER').kind).toBe('road');
+  });
+});
+
+describe('mod import', () => {
+  it('finds cars and tracks however they are nested', () => {
+    expect(findRoots(['content/cars/a/a.kn5', 'content/cars/a/ui/ui_car.json', 'x/t/t.kn5', 'x/t/ui/gp/ui_track.json', 'x/t/gp/data/surfaces.ini', 'readme.ini']).sort((a, b) => a.dir.localeCompare(b.dir)))
+      .toEqual([{ dir: 'content/cars/a', kind: 'car' }, { dir: 'x/t', kind: 'track' }]);
+    expect(findRoots(['t.kn5', 'ui/ui_track.json'])).toEqual([{ dir: '', kind: 'track' }]);
+  });
+  it('imports a zipped car with its specs and skins, leaving junk out', async () => {
+    const kn5 = await kn5Of(buildBuiltinCar(), 'starter.kn5');
+    const f = zipFile({
+      'content/cars/my_car/my_car.kn5': kn5, 'content/cars/my_car/collider.kn5': kn5, 'content/cars/my_car/my_car_lod_b.kn5': kn5, 'content/cars/my_car/sfx/my_car.bank': new Uint8Array(1000),
+      'content/cars/my_car/skins/red/paint.dds': new Uint8Array(200),
+      'content/cars/my_car/data/car.ini': enc('[BASIC]\nTOTALMASS=990\nGRAPHICS_OFFSET=0,-0.4,0\n[GRAPHICS]\nDRIVEREYES=0.3,0.6,-0.1'),
+      'content/cars/my_car/data/drivetrain.ini': enc('[TRACTION]\nTYPE=FWD\n[GEARS]\nCOUNT=5'),
+      'content/cars/my_car/ui/ui_car.json': enc('{"name":"My Car","specs":{"bhp":"200bhp","weight":"1100kg","topspeed":"230km/h"},"powerCurve":[["0","0"],["7200","200"]]}'),
+    });
+    const r = await importMods(await openArchive(f), f.name, () => {});
+    expect(r.problems).toEqual([]);
+    const m = r.packs[0]!.manifest;
+    expect(m).toMatchObject({ kind: 'car', id: 'my_car', name: 'My Car', skins: ['red'], specs: { mass: 990, drive: 'FWD', gears: 5, maxRpm: 7200 } });
+    expect(m.specs!.power).toBeCloseTo(149140);
+    expect(m.specs!.topSpeed).toBeCloseTo(63.9, 1);
+    expect(m.specs!.eye![1]).toBeCloseTo(1);
+    expect(r.packs[0]!.paths.sort()).toEqual(['my_car.kn5', 'skins/red/paint.dds']);
+  });
+  it('imports a multi-layout track and loads each layout', async () => {
+    const src = buildBuiltinTrack(), kn5 = await kn5Of(src, 'raceway.kn5'), ai = new Uint8Array((await src.read('ai/fast_lane.ai'))!);
+    const f = zipFile({
+      'tk/a.kn5': kn5, 'tk/models_gp.ini': enc('[MODEL_0]\nFILE=a.kn5\nPOSITION=100,0,0\nROTATION=0,0,0'), 'tk/models_club.ini': enc('[MODEL_0]\nFILE=a.kn5'),
+      'tk/gp/ai/fast_lane.ai': ai, 'tk/ui/gp/ui_track.json': enc('{"name":"Grand Prix"}'), 'tk/ui/club/ui_track.json': enc('{"name":"Club"}'),
+    });
+    const { packs: [pack], problems } = await importMods(await openArchive(f), f.name, () => {});
+    expect(problems).toEqual([]);
+    expect(pack!.manifest.layouts!.map((l) => l.name).sort()).toEqual(['Club', 'Grand Prix']);
+    expect((await resolveLayout(pack!, 'gp')).models[0]!.position[0]).toBe(100);
+    expect((await loadTrack(pack!, 'gp', gpu, limits, () => {})).spline).not.toBeNull();
+    const club = await loadTrack(pack!, 'club', gpu, limits, () => {});
+    expect(club.spline).toBeNull();
+    expect(club.gates).toHaveLength(1);
+    expect(club.spawns).toHaveLength(16);
+  });
+  it('classifies a bare kn5 and reopens a saved pack', async () => {
+    const f = new File([await kn5Of(buildBuiltinCar(), 'starter.kn5')], 'thing.kn5');
+    const { packs } = await importMods(await openArchive(f), f.name, () => {});
+    expect(packs[0]!.manifest).toMatchObject({ kind: 'car', id: 'thing' });
+    expect((await Pack.open(packs[0]!.blob)).manifest).toEqual(packs[0]!.manifest);
+    await expect(Pack.open(packs[0]!.blob.slice(0, -5))).rejects.toThrow(/truncated/);
+  });
+});

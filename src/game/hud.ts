@@ -1,0 +1,113 @@
+import type { Spline } from '../ac/spline.ts';
+
+export const clock = (s: number | null | undefined) => {
+  if (s == null || !Number.isFinite(s)) return '–:––.–––';
+  const ms = Math.round(s * 1000);
+  return `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+};
+export interface Standing { name: string; me: boolean; progress: number; x: number; z: number; done: boolean; offline: boolean }
+
+/** Driving overlay. Plain DOM writes, throttled, so it never competes with the renderer. */
+export class Hud {
+  readonly el = document.createElement('div');
+  private $: Record<string, HTMLElement> = {};
+  private map: { canvas: HTMLCanvasElement; base: HTMLCanvasElement; at: (x: number, z: number) => [number, number] } | null = null;
+  private last = 0;
+  private cache = new Map<string, string>();
+  private noteTimer = 0;
+
+  constructor(spline: Spline | null, startS: number) {
+    this.el.className = 'hud';
+    this.el.innerHTML = `
+      <ol class="board" data-id="board"></ol>
+      <div class="timing"><div><span data-id="lapLabel">Lap</span><b data-id="lap"></b></div><div><span>Current</span><b data-id="now"></b></div><div><span>Last</span><b data-id="last"></b></div><div><span>Best</span><b data-id="best"></b></div></div>
+      <div class="lights" data-id="lights" hidden><i></i><i></i><i></i><i></i><i></i></div>
+      <p class="note" data-id="note" role="status"></p>
+      <canvas class="map" data-id="map"></canvas>
+      <div class="dash"><b class="gear" data-id="gear"></b><div><p><b data-id="speed"></b> km/h</p><div class="revs"><i data-id="revs"></i></div></div></div>
+      <p class="net" data-id="net"></p>`;
+    for (const e of this.el.querySelectorAll<HTMLElement>('[data-id]')) this.$[e.dataset.id!] = e;
+    if (spline) this.drawMap(spline, startS);
+    else this.$.map!.remove();
+  }
+  private set(id: string, v: string) {
+    if (this.cache.get(id) === v) return;
+    this.cache.set(id, v);
+    this.$[id]!.textContent = v;
+  }
+  private drawMap(s: Spline, startS: number) {
+    const canvas = this.$.map as HTMLCanvasElement, size = 190, dpr = Math.min(2, devicePixelRatio);
+    const { x, z } = s.line, lim = [Infinity, -Infinity, Infinity, -Infinity];
+    for (let i = 0; i < s.n; i++) { lim[0] = Math.min(lim[0]!, x[i]!); lim[1] = Math.max(lim[1]!, x[i]!); lim[2] = Math.min(lim[2]!, z[i]!); lim[3] = Math.max(lim[3]!, z[i]!); }
+    const k = (size - 24) / Math.max(lim[1]! - lim[0]!, lim[3]! - lim[2]!, 1), cx = (lim[0]! + lim[1]!) / 2, cz = (lim[2]! + lim[3]!) / 2;
+    // +X is the driver's left when facing +Z, so mirror X to get a map seen from above.
+    const at = (px: number, pz: number): [number, number] => [size / 2 - (px - cx) * k, size / 2 - (pz - cz) * k];
+    const base = document.createElement('canvas');
+    for (const c of [canvas, base]) c.width = c.height = size * dpr;
+    const g = base.getContext('2d')!;
+    g.scale(dpr, dpr);
+    for (const [w, c] of [[7, 'rgba(20,24,27,.75)'], [3.5, '#fff']] as const) {
+      g.beginPath();
+      for (let i = 0; i < s.n; i += Math.max(1, s.n >> 9)) g.lineTo(...at(x[i]!, z[i]!));
+      if (s.closed) g.closePath();
+      g.lineWidth = w; g.strokeStyle = c; g.lineJoin = 'round'; g.stroke();
+    }
+    const p = s.sample(startS), [mx, my] = at(p.x, p.z);
+    g.save(); g.translate(mx, my); g.rotate(p.heading); g.fillStyle = '#ffce1f'; g.fillRect(-6, -1.5, 12, 3); g.restore();
+    canvas.getContext('2d')!.scale(dpr, dpr);
+    this.map = { canvas, base, at };
+  }
+  /** 0-5 red lamps; 'go' clears them; null hides. */
+  lights(n: number | 'go' | null) {
+    const e = this.$.lights!, key = String(n);
+    if (e.dataset.n === key) return false;
+    e.dataset.n = key;
+    e.hidden = n === null;
+    [...e.children].forEach((c, i) => c.className = n === 'go' ? 'go' : i < Number(n) ? 'on' : '');
+    return true;
+  }
+  note(text: string, seconds = 0) {
+    this.set('note', text);
+    clearTimeout(this.noteTimer);
+    if (seconds) this.noteTimer = window.setTimeout(() => this.set('note', ''), seconds * 1000);
+  }
+  frame(speed: number, rpm: number, maxRpm: number, gear: number) {
+    this.set('speed', String(Math.round(Math.abs(speed) * 3.6)));
+    this.set('gear', gear < 0 ? 'R' : String(gear));
+    const f = Math.min(1, rpm / maxRpm);
+    this.$.revs!.style.transform = `scaleX(${f.toFixed(3)})`;
+    this.$.revs!.classList.toggle('red', f > 0.92);
+  }
+  slow(now: number, d: { lap: number; total: number; current: number | null; last?: number; best?: number; standings: Standing[]; online: boolean; net: string }) {
+    if (now - this.last < 80) return;
+    this.last = now;
+    this.set('lap', d.total ? `${Math.min(d.lap, d.total)} / ${d.total}` : String(d.lap));
+    this.set('now', clock(d.current).slice(0, -2));
+    this.set('last', clock(d.last));
+    this.set('best', clock(d.best));
+    this.set('net', d.net);
+    const order = [...d.standings].sort((a, b) => b.progress - a.progress);
+    const key = d.online ? order.map((s) => `${s.name}|${s.me}|${s.done}|${s.offline}`).join() : '';
+    if (this.cache.get('board') !== key) {
+      this.cache.set('board', key);
+      this.$.board!.replaceChildren(...(d.online ? order : []).map((s) => {
+        const li = document.createElement('li');
+        li.textContent = s.name;
+        li.className = [s.me && 'me', s.done && 'done', s.offline && 'offline'].filter(Boolean).join(' ');
+        return li;
+      }));
+    }
+    if (this.map) {
+      const g = this.map.canvas.getContext('2d')!, w = 190;
+      g.clearRect(0, 0, w, w);
+      g.drawImage(this.map.base, 0, 0, w, w);
+      for (const s of [...order].sort((a, b) => Number(a.me) - Number(b.me))) {
+        g.beginPath();
+        g.arc(...this.map.at(s.x, s.z), s.me ? 5.5 : 4.5, 0, 7);
+        g.fillStyle = s.me ? '#ffce1f' : '#e4402a';
+        g.fill();
+        g.lineWidth = 1.5; g.strokeStyle = '#14181b'; g.stroke();
+      }
+    }
+  }
+}

@@ -1,0 +1,68 @@
+import * as THREE from 'three';
+import type { CarInstance, CarModel } from '../ac/car.ts';
+
+/** Places a car model and animates wheels, steering and body lean. */
+export class CarView {
+  /** Soft contact shadow, used when real shadows are off. */
+  static blobs = false;
+  readonly instance: CarInstance;
+  readonly model: CarModel;
+  readonly root: THREE.Group;
+  private spin = 0;
+  private tag: THREE.Sprite | null = null;
+  constructor(model: CarModel, label?: string) {
+    this.model = model;
+    this.instance = model.instance();
+    this.root = this.instance.root;
+    if (CarView.blobs) this.root.add(blob(model));
+    if (label) {
+      this.tag = nameTag(label);
+      this.tag.position.y = model.shape.height + 0.7;
+      this.root.add(this.tag);
+    }
+  }
+  update(position: THREE.Vector3, rotation: THREE.Quaternion, steer: number, forward: number, accel: { long: number; lat: number } | null, gaps: number[] | null, dt: number) {
+    const { root, body, wheels } = this.instance, { shape } = this.model;
+    root.position.copy(position);
+    root.quaternion.copy(rotation);
+    this.spin = (this.spin + forward * dt) % 1000;
+    wheels.forEach((w, i) => {
+      const r = shape.radius[i < 2 ? 0 : 1];
+      w.rotation.y = i < 2 ? steer : 0;
+      w.children[0]!.rotation.x = this.spin / r;
+      w.position.y = r - (gaps ? THREE.MathUtils.clamp(gaps[i]!, -0.06, 0.08) : 0);
+    });
+    if (accel) body.rotation.set(THREE.MathUtils.clamp(-accel.long * 0.0022, -0.03, 0.03), 0, THREE.MathUtils.clamp(accel.lat * 0.0032, -0.045, 0.045));
+  }
+  fadeTag(distance: number) { if (this.tag) this.tag.visible = distance > 6 && distance < 160; }
+  dispose() { this.root.removeFromParent(); this.tag?.material.map?.dispose(); this.tag?.material.dispose(); }
+}
+
+function nameTag(label: string) {
+  const c = document.createElement('canvas'), g = c.getContext('2d')!, font = '600 44px "Saira Condensed", sans-serif';
+  g.font = font;
+  c.width = Math.ceil(g.measureText(label).width) + 36;
+  c.height = 60;
+  g.fillStyle = 'rgba(20,24,27,.72)';
+  g.fillRect(0, 0, c.width, c.height);
+  g.font = font; g.fillStyle = '#fff'; g.textBaseline = 'middle';
+  g.fillText(label, 18, 32);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, sizeAttenuation: false, depthTest: true, fog: false, toneMapped: false }));
+  s.scale.set((c.width / c.height) * 0.032, 0.032, 1);
+  return s;
+}
+
+const blobMaterial = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  vertexShader: 'varying vec2 p; void main() { p = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'varying vec2 p; void main() { vec2 e = smoothstep(vec2(1.0), vec2(0.45), abs(p)); gl_FragColor = vec4(0.0, 0.0, 0.0, e.x * e.y * 0.6); }',
+});
+const blobGeometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+function blob({ shape }: CarModel) {
+  const m = new THREE.Mesh(blobGeometry, blobMaterial);
+  m.scale.set(shape.halfWidth * 2.7, 1, (shape.front - shape.rear) * 1.2);
+  m.position.set(0, 0.03, (shape.front + shape.rear) / 2);
+  return m;
+}

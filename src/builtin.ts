@@ -230,6 +230,6 @@ export function buildBuiltinCar(): Pack {
   ], { name: 'starter', children: [paint.mesh('body', 0), glass.mesh('glass', 1), dark.mesh('trim', 2), lamp.mesh('lamps', 4), tail.mesh('tails', 5), ...wheels] });
   return Pack.build({
     kind: 'car', id: 'starter', name: 'Starter GT', skins: Object.keys(PAINT),
-    specs: { mass: 1240, power: 340e3, topSpeed: 78, drive: 'RWD', gears: 6, maxRpm: 7800 },
+    specs: { mass: 1240, power: 340e3, topSpeed: 78, drive: 'RWD', gears: 6, maxRpm: 7800, class: 'sports' },
   }, [{ path: 'starter.kn5', data: kn5 }, ...Object.entries(PAINT).map(([n, c]) => ({ path: `skins/${n}/paint.dds`, data: flat(c) as Uint8Array<ArrayBuffer> }))]);
 }

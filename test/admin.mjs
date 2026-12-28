@@ -60,6 +60,15 @@ try {
   await button(a, 'Edit Club Rocket').click(); // the form shows what was saved
   assert.deepEqual([await a.getByLabel('Power (hp)').inputValue(), await a.getByLabel('Driven wheels').inputValue(), await a.getByLabel('Type').inputValue(), await a.getByLabel('Engine sound').inputValue(), await a.getByLabel('Air intake').inputValue()], ['800', 'AWD', '', 'F6', 'turbo']);
   await button(a, 'Cancel').click();
+  await button(a, 'Edit Club Rocket').click();
+  assert.equal(await a.getByLabel('Type').locator('option').first().textContent(), 'As in the mod (Sports car)');
+  await a.getByLabel('Type').selectOption('gt');
+  await a.screenshot({ path: `${out}/admin-type.png` });
+  await button(a, 'Save').click();
+  await a.locator('.editor').waitFor({ state: 'detached' });
+  await button(a, 'Edit Club Rocket').click();
+  assert.equal(await a.getByLabel('Type').inputValue(), 'gt');
+  await button(a, 'Cancel').click();
   await button(a, 'Edit Club Ring').click();
   await a.getByLabel('Name').fill('Our Ring');
   await button(a, 'Save').click();
@@ -92,6 +101,7 @@ try {
   await button(p, 'Drive').click();
   await p.waitForFunction(() => app.session);
   assert.deepEqual(await p.evaluate(() => { const s = app.session.car.specs; return [s.mass, s.drive, Math.round(s.power / 745.7), app.session.track.spline.length > 1000, app.session.me.model.engine.layout, app.session.me.model.engine.aspiration]; }), [900, 'AWD', 800, true, 'flat', 'turbo']);
+  assert.equal(await p.evaluate(() => app.session.car.specs.class), 'gt');
   console.log(`a player drives them without importing anything, ${direct.filter((s) => s === 200).length} files straight from the bucket`);
   if (process.env.EXPECT_DIRECT) assert.equal(direct.filter((s) => s === 200).length, Number(process.env.EXPECT_DIRECT));
 

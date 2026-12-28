@@ -1,5 +1,6 @@
 import type { SourceFile } from './archive.ts';
 import { readBank, wavOf } from './bank.ts';
+import { classOf } from './class.ts';
 import { readEngine } from './engine.ts';
 import { parseKn5, walk } from './kn5.ts';
 import { Pack, type CarSpecs, type Layout } from './pack.ts';
@@ -131,7 +132,7 @@ async function carSpecs(id: string, files: Files, ui: Record<string, any>): Prom
   const [car, engine, drivetrain, tyres, suspension] = await Promise.all(['car', 'engine', 'drivetrain', 'tyres', 'suspensions'].map((n) => files.ini(`data/${n}.ini`))) as [Ini, Ini, Ini, Ini, Ini];
   const s = ui.specs ?? {};
   const clamp = (v: number | undefined, lo: number, hi: number, d: number) => (v && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
-  const mass = clamp(num(car.BASIC?.TOTALMASS) ?? num(s.weight), 300, 8000, 1300);
+  const weight = num(car.BASIC?.TOTALMASS) ?? num(s.weight), mass = clamp(weight, 300, 8000, 1300);
   // ui power is in bhp; when the text says kW, convert.
   const listed = num(s.bhp);
   const watts = listed && listed * (/kw/i.test(String(s.bhp)) ? 1000 : 745.7);
@@ -154,11 +155,19 @@ async function carSpecs(id: string, files: Files, ui: Record<string, any>): Prom
   if (points.length >= 4 && peak > 0) specs.powerCurve = points.map(([r, w]) => [r, w / peak]);
   const final = num(drivetrain.GEARS?.FINAL), ratios = Array.from({ length: specs.gears }, (_, i) => (num(drivetrain.GEARS?.[`GEAR_${i + 1}`]) ?? 0) * (final ?? 0));
   if (ratios.every((r, i) => r > 0.5 && r < 60 && (!i || r < ratios[i - 1]!))) specs.ratios = ratios;
-  const mu = num(tyres.FRONT?.DY_REF) ?? num(tyres.FRONT?.DY0);
+  // A mod can list several compounds: FRONT and REAR are the first, FRONT_1 and REAR_1 the second, and it says which one it starts on.
+  const index = Math.round(num(tyres.COMPOUND_DEFAULT?.INDEX) ?? 0), compound = index > 0 && tyres[`FRONT_${index}`] && tyres[`REAR_${index}`] ? `_${index}` : '';
+  const frontTyre = tyres[`FRONT${compound}`], rearTyre = tyres[`REAR${compound}`], muOf = (t: Ini[string] | undefined) => num(t?.DY_REF) ?? num(t?.DY0);
+  const mu = muOf(frontTyre), rearMu = muOf(rearTyre), slip = num(frontTyre?.FRICTION_LIMIT_ANGLE);
   if (mu) specs.grip = Math.min(1.8, Math.max(0.9, mu));
+  if (mu && rearMu && rearMu / mu > 0.7 && rearMu / mu < 1.4) specs.rearGrip = rearMu / mu;
+  if (slip && slip >= 4 && slip <= 14) specs.peakSlip = slip;
+  // The size of a box that turns as easily as the car: width, height, length.
+  const [w = 0, , l = 0] = vec(car.BASIC?.INERTIA), turning = (w * w + l * l) / 12;
+  if (turning > 0.6 && turning < 4) specs.yawInertia = turning;
   const fw = num(suspension.BASIC?.CG_LOCATION);
   if (fw) specs.frontWeight = Math.min(0.68, Math.max(0.32, fw));
-  if (/\b(race|racing|gt[1-4]|gte|formula|f1|lmp\w*|prototype|dtm|single.?seater)\b/.test(`${tags} ${String(ui.class ?? '').toLowerCase()}`)) specs.race = true;
+  specs.class = classOf(specs, { id, name: String(ui.name ?? ''), tags: Array.isArray(ui.tags) ? ui.tags.join(' | ') : '', class: String(ui.class ?? ''), year: num(ui.year), unweighed: !weight });
   const sound = readEngine(id, ui, engine);
   if (sound) specs.engine = sound;
   const eye = vec(car.GRAPHICS?.DRIVEREYES);

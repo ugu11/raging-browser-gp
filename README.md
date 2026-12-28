@@ -64,7 +64,17 @@ Browsers cannot send force feedback to a wheel. Set a centring spring in the whe
 
 ### How cars behave
 
-Cars drive differently from each other. Weight shifts as you brake, accelerate and turn: brake in a straight line, lift to tighten the line, and go easy on the throttle out of slow corners in a powerful rear-driven car. Race cars gain grip with speed.
+Cars drive differently from each other. Weight shifts as you brake, accelerate and turn: brake in a straight line, lift to tighten the line, and go easy on the throttle out of slow corners in a powerful rear-driven car.
+
+Every car belongs to one of five types, which decide its character wherever the mod does not say:
+
+- **Road cars** lean, let go gently and have next to no downforce.
+- **Sports cars** grip a little better and lean less. Rally cars and race cars from before 1968, which had no wings, count as these.
+- **GT and touring race cars** run on slicks with some downforce. Their weight makes them take their time in fast changes of direction.
+- **Prototypes** are lighter, turn in quicker and corner much harder the faster they go.
+- **Formula cars** react quickest, hardly lean, and are glued to the road at speed.
+
+Within a type, a heavier car feels lazier and gains less from its wings. The type comes from the mod's tags, class and name, and otherwise from weight and power. If it is wrong, change it on the [admin page](#for-everyone-from-the-admin-page).
 
 The **handbrake** locks the rear wheels and takes the drive off them. Steer and tap it to swing the tail out, let go and the car gathers itself up; hold both from about 60 km/h and it comes right round. Without steering it stops the car in a straight line, but slowly.
 
@@ -120,7 +130,7 @@ Mods are stored in your browser. When you use one in a lobby it is sent to the s
 Set `ADMIN_PASSWORD` (8 characters or more) on the server and open `/admin`. Cars and tracks added there appear for every player, marked **From this server**, and are downloaded the first time someone uses them. You can also:
 
 - rename cars, tracks and layouts
-- change a car's power, weight, top speed, tyre grip, driven wheels, road or race type and engine sound
+- change a car's power, weight, top speed, tyre grip, driven wheels, type (road, sports, GT, prototype or formula) and engine sound
 - hide something without losing it, or delete it
 
 The files and changes live in a bucket if you set one up (below), otherwise in `DATA_DIR/catalog`. Without a bucket, `DATA_DIR` must be on a disk that survives restarts and deployments, and many hosts wipe theirs. Use HTTPS, or the password travels in the clear. Everything visible there can be downloaded by anyone who can open the game, so only add mods whose authors allow it.

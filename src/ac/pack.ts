@@ -1,3 +1,4 @@
+import type { CarClass } from './class.ts';
 import type { EngineSpecs } from './engine.ts';
 
 /**
@@ -21,13 +22,20 @@ export interface CarSpecs {
   powerCurve?: [number, number][];
   /** Overall ratio per gear, final drive included. */
   ratios?: number[];
-  /** Tyre friction coefficient. */
+  /** Tyre friction coefficient, front. */
   grip?: number;
+  /** Grip of the rear tyres as a share of the front ones. */
+  rearGrip?: number;
+  /** Slip angle at which the tyres hold best, degrees. */
+  peakSlip?: number;
+  /** Yaw inertia per kg, m². */
+  yawInertia?: number;
   /** Share of the weight on the front axle. */
   frontWeight?: number;
   /** Centre of gravity above the ground, metres. */
   cgHeight?: number;
-  /** Slicks and wings: more grip and real downforce. */
+  class?: CarClass;
+  /** Cars imported before there were classes have this instead; see `classOf`. */
   race?: boolean;
   /** What the mod says about its engine, for the sound and turbo lag. */
   engine?: Partial<EngineSpecs>;

@@ -83,6 +83,17 @@ describe('admin catalogue', () => {
       await admin('PATCH', `/${key}`, JSON.stringify({ specs: { engine } }));
       expect((await visible())[0]!.specs).toBeUndefined();
     }
+    // The class, also as an admin page from before there were classes sends it, and as it was stored then.
+    const kind = async (specs: object) => { await admin('PATCH', `/${key}`, JSON.stringify({ specs })); const i = (await visible())[0]!; return [i.specs, effectiveManifest(i).specs!.class]; };
+    expect(await kind({ class: 'formula' })).toEqual([{ class: 'formula' }, 'formula']);
+    expect(await kind({ race: true })).toEqual([{ race: true }, 'gt']);
+    expect(await kind({ race: false })).toEqual([{ race: false }, 'sports']);
+    for (const bad of ['toString', 'spaceship', 5]) expect(await kind({ class: bad })).toEqual([undefined, 'sports']);
+    // More power or an old "race car" edit on a car that already knows its class.
+    expect(await kind({ power: 1000e3 })).toEqual([{ power: 1000e3 }, 'sports']);
+    const known = { ...(await visible())[0]!, specs: { race: true } };
+    known.manifest = { ...known.manifest, specs: { ...known.manifest.specs!, class: 'road' } };
+    expect(effectiveManifest(known).specs!.class).toBe('gt');
     await admin('PATCH', `/${key}`, JSON.stringify({ specs: {} }));
     expect(effectiveManifest((await visible())[0]!).specs!.mass).toBe(1000);
 

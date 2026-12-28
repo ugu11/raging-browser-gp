@@ -6,6 +6,7 @@ import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { effectiveManifest, SPEC_LIMITS, type CatalogChange, type CatalogItem, type SpecChanges } from '../shared/catalog.ts';
 import { fromDrop, fromFileList, openArchive, type SourceFile } from './ac/archive.ts';
+import { CLASSES, classOf, type CarClass } from './ac/class.ts';
 import { ASPIRATIONS, engineCode, engineName, ENGINES, type EngineSpecs } from './ac/engine.ts';
 import { importMods } from './ac/import.ts';
 import type { Pack } from './ac/pack.ts';
@@ -212,7 +213,7 @@ function Editor({ item, save, cancel }: { item: CatalogItem; save: (c: CatalogCh
       const specs: SpecChanges = {};
       for (const { key, unit } of FIELDS) if (text(key)) specs[key] = Number(text(key)) * unit;
       if (text('drive')) specs.drive = text('drive') as SpecChanges['drive'];
-      if (text('race')) specs.race = text('race') === 'yes';
+      if (text('class')) specs.class = text('class') as CarClass;
       const kind = ENGINES[text('engine')], aspiration = text('aspiration') as EngineSpecs['aspiration'];
       if (kind || aspiration) specs.engine = { ...(kind && { cylinders: kind.cylinders, layout: kind.layout, flatPlane: !!kind.flatPlane }), ...(aspiration && { aspiration }) };
       change.specs = specs;
@@ -225,7 +226,7 @@ function Editor({ item, save, cancel }: { item: CatalogItem; save: (c: CatalogCh
       {FIELDS.map(({ key, label, unit, step }) => <label key={key} class="field">{label}<input name={key} type="number" step="any" min={Math.ceil((SPEC_LIMITS[key][0] / unit) * 10) / 10} max={Math.floor((SPEC_LIMITS[key][1] / unit) * 10) / 10}
         defaultValue={show(item.specs?.[key], unit, step)} placeholder={show(own?.[key], unit, step) || 'Automatic'} /></label>)}
       <Pick label="Driven wheels" name="drive" value={item.specs?.drive ?? ''} options={[['', own ? `As in the mod (${own.drive})` : 'As in the mod'], ['RWD', 'Rear'], ['FWD', 'Front'], ['AWD', 'All four']]} />
-      <Pick label="Type" name="race" value={item.specs?.race === undefined ? '' : item.specs.race ? 'yes' : 'no'} options={[['', `As in the mod (${own?.race ? 'race car' : 'road car'})`], ['yes', 'Race car, with downforce'], ['no', 'Road car']]} />
+      <Pick label="Type" name="class" value={item.specs?.class ?? (item.specs?.race === undefined ? '' : effectiveManifest(item).specs!.class!)} options={[['', own ? `As in the mod (${CLASSES[classOf(own, m)].label})` : 'As in the mod'], ...Object.entries(CLASSES).map(([k, c]) => [k, c.label] as [string, string])]} />
       <Pick label="Engine sound" name="engine" value={engineCode(item.specs?.engine) ?? ''} options={[['', own?.engine?.layout ? `As in the mod (${engineName({ ...own.engine, aspiration: undefined })})` : 'Automatic'], ...Object.entries(ENGINES).map(([k, e]) => [k, e.label] as [string, string])]} />
       <Pick label="Air intake" name="aspiration" value={item.specs?.engine?.aspiration ?? ''} options={[['', own?.engine?.aspiration ? `As in the mod (${ASPIRATIONS[own.engine.aspiration].toLowerCase()})` : 'Automatic'], ...Object.entries(ASPIRATIONS)]} />
     </>}

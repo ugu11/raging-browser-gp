@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import type { CarInstance, CarModel } from '../ac/car.ts';
+import { characterOf, type Character } from '../ac/class.ts';
+
+/** Degrees of lean at a given acceleration in m/s², levelling off towards the most a car does. Returns radians. */
+const lean = ([perG, most]: Character['roll'], a: number) => THREE.MathUtils.DEG2RAD * most * Math.tanh((perG * a) / 9.81 / most);
 
 /** Places a car model and animates wheels, steering and body lean. */
 export class CarView {
@@ -8,10 +12,12 @@ export class CarView {
   readonly instance: CarInstance;
   readonly model: CarModel;
   readonly root: THREE.Group;
+  private readonly character: Character;
   private spin = 0;
   private tag: THREE.Sprite | null = null;
   constructor(model: CarModel, label?: string) {
     this.model = model;
+    this.character = characterOf(model.specs);
     this.instance = model.instance();
     this.root = this.instance.root;
     if (CarView.blobs) this.root.add(blob(model));
@@ -32,7 +38,7 @@ export class CarView {
       w.children[0]!.rotation.x = this.spin / r;
       w.position.y = r - (gaps ? THREE.MathUtils.clamp(gaps[i]!, -0.06, 0.08) : 0);
     });
-    if (accel) body.rotation.set(THREE.MathUtils.clamp(-accel.long * 0.0024, -0.035, 0.035), 0, THREE.MathUtils.clamp(accel.lat * 0.0036, -0.055, 0.055));
+    if (accel) body.rotation.set(-lean(this.character.dive, accel.long), 0, lean(this.character.roll, accel.lat));
   }
   fadeTag(distance: number) { if (this.tag) this.tag.visible = distance > 6 && distance < 160; }
   dispose() { this.root.removeFromParent(); this.tag?.material.map?.dispose(); this.tag?.material.dispose(); }

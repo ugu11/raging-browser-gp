@@ -1,3 +1,5 @@
+import { characterOf, type CarClass } from './class.ts';
+
 /** What kind of engine a car has, read from the text and data files of a mod. Shapes its sound, and how a turbo responds. */
 export interface EngineSpecs {
   /** Rotors for a rotary, 0 for an electric car. */
@@ -142,12 +144,12 @@ export function readEngine(id: string, ui: Text, data?: Record<string, Record<st
   return Object.keys(e).length ? e : undefined;
 }
 
-export interface CarFigures { mass: number; power: number; maxRpm: number; race?: boolean; engine?: Partial<EngineSpecs> }
+export interface CarFigures { mass: number; power: number; maxRpm: number; race?: boolean; class?: CarClass; engine?: Partial<EngineSpecs> }
 export interface Engine extends EngineSpecs { idle: number; seed: number }
 
 /** A complete engine for any car. Gaps are filled from its name, then from its figures, always the same way for the same car. */
 export function engineOf(id: string, name: string, car: CarFigures): Engine {
-  const seed = seedOf(id || name), known: Partial<EngineSpecs> = { ...(car.engine?.layout ? {} : readEngine(id, { name })), ...car.engine }, hp = car.power / 745.7;
+  const { race } = characterOf(car), seed = seedOf(id || name), known: Partial<EngineSpecs> = { ...(car.engine?.layout ? {} : readEngine(id, { name })), ...car.engine }, hp = car.power / 745.7;
   let kind: Partial<Kind> = known;
   if (!known.layout || known.cylinders === undefined) {
     const pick = (...codes: string[]) => ENGINES[codes[Math.floor(seed * codes.length) % codes.length]!]!;
@@ -155,7 +157,7 @@ export function engineOf(id: string, name: string, car: CarFigures): Engine {
     else if (car.maxRpm > 10500) kind = car.mass < 900 ? pick('V8F', 'V10', 'V6') : pick('V10', 'V12');
     else if (car.maxRpm > 9000 && hp > 200) kind = pick('F6', 'V8F', 'I6');
     else if (hp > 620) kind = car.maxRpm < 7000 ? pick('V8', 'V12', 'V8F') : pick('V12', 'V10', 'V8F');
-    else if (hp > 400) kind = car.race ? pick('V8', 'F6', 'V10', 'V8F') : pick('V8', 'V8F', 'F6', 'I6');
+    else if (hp > 400) kind = race ? pick('V8', 'F6', 'V10', 'V8F') : pick('V8', 'V8F', 'F6', 'I6');
     else if (hp > 250) kind = pick('I6', 'V6', 'F6', 'V8');
     else if (hp > 90) kind = pick('I4', 'I4', 'I4', 'F4', 'I5');
     else kind = pick('I4', 'I3', 'I4');
@@ -166,6 +168,6 @@ export function engineOf(id: string, name: string, car: CarFigures): Engine {
   return {
     layout, cylinders, seed, ...(kind.flatPlane ? { flatPlane: true } : {}),
     aspiration: electric ? 'na' : known.aspiration ?? (boost > 10 ? 'turbo' : 'na'),
-    idle: Math.min(car.maxRpm * 0.3, Math.max(450, known.idle ?? (car.race ? 1300 : layout === 'V' && cylinders === 8 && !kind.flatPlane ? 720 : 880) + (seed - 0.5) * 120)),
+    idle: Math.min(car.maxRpm * 0.3, Math.max(450, known.idle ?? (race ? 1300 : layout === 'V' && cylinders === 8 && !kind.flatPlane ? 720 : 880) + (seed - 0.5) * 120)),
   };
 }

@@ -1,7 +1,8 @@
+import { classOf } from '../src/ac/class.ts';
 import type { CarSpecs, Manifest } from '../src/ac/pack.ts';
 
 /** Cars and tracks the server offers to everyone, managed on the admin page. */
-export type SpecChanges = Partial<Pick<CarSpecs, 'power' | 'mass' | 'topSpeed' | 'grip' | 'drive' | 'race' | 'engine'>>;
+export type SpecChanges = Partial<Pick<CarSpecs, 'power' | 'mass' | 'topSpeed' | 'grip' | 'drive' | 'class' | 'race' | 'engine'>>;
 export interface CatalogItem {
   key: string;
   size: number;
@@ -23,10 +24,12 @@ export const SPEC_LIMITS = { power: [20e3, 2000e3], mass: [300, 8000], topSpeed:
 
 /** The manifest players see: the original with the admin's changes applied. */
 export function effectiveManifest(i: CatalogItem): Omit<Manifest, 'files'> {
-  const m = i.manifest;
+  const m = i.manifest, s = i.specs;
+  // From the mod's own weight and power, so that retuning a car does not turn it into another kind. Edits made before there were classes say `race`.
+  const kind = m.specs && (s?.class ?? classOf({ ...m.specs, ...(s?.race !== undefined && { race: s.race, class: undefined }) }, { id: m.id, name: m.name }));
   return {
     ...m, name: i.name || m.name,
-    specs: m.specs && { ...m.specs, ...i.specs, ...(i.specs?.engine && { engine: { ...m.specs.engine, ...i.specs.engine } }) },
+    specs: m.specs && { ...m.specs, ...s, ...(s?.engine && { engine: { ...m.specs.engine, ...s.engine } }), class: kind },
     layouts: m.layouts?.map((l) => ({ ...l, name: i.layoutNames?.[l.id] || (m.layouts!.length === 1 && i.name) || l.name })),
   };
 }

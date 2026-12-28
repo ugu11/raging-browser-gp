@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import type { Collider, GroundHit } from '../ac/collider.ts';
 import type { Spline } from '../ac/spline.ts';
+import { holdAt } from './physics.ts';
 
 /** What the car the line is drawn for can do. */
 export interface Ability { grip: number; downforce: number; topSpeed: number }
 export interface Path { x: Float32Array; y: Float32Array; z: Float32Array; at: Float32Array; /** m/s to be doing here at most, braking included */ limit: Float32Array; closed: boolean; length: number }
 
-const G = 9.81, STEP = 3, MARGIN = 1.4;
+const STEP = 3, MARGIN = 1.4;
 /** Of its full grip, how much the line asks of a car in corners and under braking. Leaves some for whoever is on keys. */
 const CORNERING = 0.8, BRAKING = 0.72;
 
@@ -51,18 +52,23 @@ export function racingPath(spline: Spline, car: Ability): Path {
     }
     x.set(X); z.set(Z);
   }
-  const w = Math.max(1, Math.round(9 / gap));
+  const w = Math.max(1, Math.round(9 / gap)), bends = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const a = wrap(i - w), b = wrap(i + w), ux = x[i]! - x[a]!, uz = z[i]! - z[a]!, vx = x[b]! - x[i]!, vz = z[b]! - z[i]!;
     const bend = Math.abs(Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz)) / Math.max(1, (Math.hypot(ux, uz) + Math.hypot(vx, vz)) / 2);
-    const mu = car.grip * CORNERING, spare = bend - mu * car.downforce;
-    limit[i] = Math.min(car.topSpeed * 1.1, spare > 1e-5 ? Math.sqrt((mu * G) / spare) : Infinity);
+    bends[i] = bend;
+    // Halves the range until it finds the speed at which the corner takes all the car should give.
+    let lo = 0, hi = car.topSpeed * 1.1;
+    if (bend * hi * hi <= CORNERING * holdAt(car, hi)) lo = hi;
+    else for (let k = 0; k < 14; k++) { const v = (lo + hi) / 2; if (bend * v * v <= CORNERING * holdAt(car, v)) lo = v; else hi = v; }
+    limit[i] = lo;
   }
   // Backwards: arrive at each corner already slow enough. Twice round, so that a loop meets itself.
   for (let k = (closed ? 2 : 1) * n - 1; k >= 0; k--) {
     const i = k % n;
     if (!closed && i === n - 1) continue;
-    const v = limit[wrap(i + 1)]!, stop = car.grip * BRAKING * (G + car.downforce * v * v);
+    // Tyres that are busy turning have less left to slow down with.
+    const v = limit[wrap(i + 1)]!, hold = holdAt(car, v), stop = BRAKING * hold * Math.sqrt(Math.max(0.1, 1 - ((bends[i]! * v * v) / hold) ** 2));
     limit[i] = Math.min(limit[i]!, Math.sqrt(v * v + 2 * stop * gap));
   }
   return { x, y, z, at, limit, closed, length };

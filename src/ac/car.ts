@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { classOf } from './class.ts';
 import { engineOf, type Engine } from './engine.ts';
 import { checkLayers, type Layer } from './bank.ts';
 import { BANK, bankClip, mainCarModel, RECORDING } from './import.ts';
@@ -94,7 +95,9 @@ export async function loadCar(pack: Pack, skin: string | undefined, gpu: GpuSupp
   // Cars without named wheel nodes still drive; assume wheels near the corners.
   const guess = (i: number) => new THREE.Vector3((i % 2 ? -1 : 1) * size.x * 0.42, body.min.y + 0.33, i < 2 ? body.max.z - size.z * 0.2 : body.min.z + size.z * 0.2);
   const wheels = wheelAt.map((w, i) => w ?? guess(i));
-  const specs = tuned ?? pack.manifest.specs ?? DEFAULT_SPECS;
+  const { id, name } = pack.manifest, given = tuned ?? pack.manifest.specs ?? DEFAULT_SPECS;
+  // Cars imported before there were classes have none, and their name says more than their figures.
+  const specs = { ...given, class: classOf(given, { id, name }) };
   const radius = [0, 1].map((axle) => {
     if (specs.wheelRadius) return specs.wheelRadius[axle]!;
     const box = boxOf([...parts[1 + axle * 2]!, ...parts[2 + axle * 2]!]);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CarState } from '../../shared/protocol.ts';
 import type { CarModel } from '../ac/car.ts';
+import { handlingOf } from '../ac/class.ts';
 import type { Body } from './collision.ts';
 import { CarView } from './view.ts';
 
@@ -38,7 +39,7 @@ export class RemoteCar {
   private grace = 0;
   constructor(model: CarModel, label: string, spawn: { position: THREE.Vector3; heading: number }) {
     this.view = new CarView(model, label);
-    this.ahead = { position: this.position, rotation: this.rotation, velocity: this.velocity, shape: model.shape, mass: model.specs.mass, kick: new THREE.Vector3(), spin: 0, yawRate: 0 };
+    this.ahead = { position: this.position, rotation: this.rotation, velocity: this.velocity, shape: model.shape, mass: model.specs.mass, inertia: handlingOf(model.specs, model.shape.wheelbase).yaw, kick: new THREE.Vector3(), spin: 0, yawRate: 0 };
     this.position.copy(spawn.position);
     this.rotation.setFromAxisAngle(Y, spawn.heading);
   }

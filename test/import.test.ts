@@ -99,11 +99,27 @@ describe('mod import', () => {
     const r = await importMods(await openArchive(f), f.name, () => {});
     expect(r.problems).toEqual([expect.stringContaining('engine sound could not be used')]);
     const m = r.packs[0]!.manifest;
-    expect(m).toMatchObject({ kind: 'car', id: 'my_car', name: 'My Car', skins: ['red'], specs: { mass: 990, drive: 'FWD', gears: 5, maxRpm: 7200, ratios: [14, 8.4, 6, 4.4, 3.6], grip: 1.3, frontWeight: 0.6, cgHeight: 0.5, race: true, powerCurve: [[0, 0], [3000, 0.5], [6000, 1], [7200, 0.9]] } });
+    expect(m).toMatchObject({ kind: 'car', id: 'my_car', name: 'My Car', skins: ['red'], specs: { mass: 990, drive: 'FWD', gears: 5, maxRpm: 7200, ratios: [14, 8.4, 6, 4.4, 3.6], grip: 1.3, frontWeight: 0.6, cgHeight: 0.5, class: 'gt', powerCurve: [[0, 0], [3000, 0.5], [6000, 1], [7200, 0.9]] } });
     expect(m.specs!.power).toBeCloseTo(149140);
     expect(m.specs!.topSpeed).toBeCloseTo(63.9, 1);
     expect(m.specs!.eye![1]).toBeCloseTo(1);
     expect(r.packs[0]!.paths.sort()).toEqual(['my_car.kn5', 'skins/red/paint.dds']);
+  });
+  it('reads the tyres a car starts on, front and rear, and how it turns', async () => {
+    const kn5 = await kn5Of(buildBuiltinCar(), 'starter.kn5');
+    const specs = async (tyres: string, car = '') => {
+      const f = zipFile({ 'c/c.kn5': kn5, 'c/data/tyres.ini': enc(tyres), 'c/data/car.ini': enc(car), 'c/ui/ui_car.json': enc('{"name":"c","class":"race","tags":["#GT3"]}') });
+      return (await importMods(await openArchive(f), f.name, () => {})).packs[0]!.manifest.specs!;
+    };
+    const two = '[FRONT]\nDY_REF=1.3\n[REAR]\nDY_REF=1.3\n[FRONT_1]\nDY_REF=1.6\nFRICTION_LIMIT_ANGLE=7.5\n[REAR_1]\nDY_REF=1.68';
+    const slicks = await specs(`[COMPOUND_DEFAULT]\nINDEX=1\n${two}`, '[BASIC]\nTOTALMASS=1300\nINERTIA=1.9,1.2,4.4');
+    expect(slicks).toMatchObject({ class: 'gt', grip: 1.6, peakSlip: 7.5 });
+    expect(slicks.rearGrip).toBeCloseTo(1.05);
+    expect(slicks.yawInertia).toBeCloseTo(1.914);
+    expect(await specs(two)).toMatchObject({ grip: 1.3, rearGrip: 1 });
+    expect(await specs(`[COMPOUND_DEFAULT]\nINDEX=5\n${two}`)).toMatchObject({ grip: 1.3 });
+    const odd = await specs('[FRONT]\nDY_REF=1.5\nFRICTION_LIMIT_ANGLE=90\n[REAR]\nDY_REF=0.1', '[BASIC]\nTOTALMASS=1300\nINERTIA=0,0,0');
+    expect([odd.peakSlip, odd.rearGrip, odd.yawInertia]).toEqual([undefined, undefined, undefined]);
   });
   it('imports a multi-layout track and loads each layout', async () => {
     const src = buildBuiltinTrack(), kn5 = await kn5Of(src, 'raceway.kn5'), ai = new Uint8Array((await src.read('ai/fast_lane.ai'))!);

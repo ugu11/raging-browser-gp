@@ -17,8 +17,8 @@ const STEP = 1 / 120;
 
 const clamp = THREE.MathUtils.clamp;
 const bodyHeight = (s: CarShape) => Math.max(0.9, s.height);
-/** Yaw inertia per kg; the same figure the tyres turn. */
-const inertia = (s: CarShape) => (s.wheelbase / 2) ** 2 * 1.2 * STEADY;
+/** Yaw inertia per kg; the same figure the tyres turn, or a guess from its size. */
+const inertia = (c: { shape: CarShape; inertia?: number }) => (c.inertia ?? (c.shape.wheelbase / 2) ** 2 * 1.2) * STEADY;
 
 const matrix = new THREE.Matrix4(), back = new THREE.Quaternion(), box = new THREE.Box3();
 const left = new THREE.Vector3(), upward = new THREE.Vector3(), nose = new THREE.Vector3(), v = new THREE.Vector3(), from = new THREE.Vector3();
@@ -204,7 +204,7 @@ export function hitWalls(car: CarPhysics) {
   }
   position.addScaledVector(left, dx).addScaledVector(nose, dz);
 
-  own.x = car.velocity.dot(left); own.z = car.velocity.dot(nose); own.yaw = car.yawRate; own.m = 1; own.i = 1 / inertia(shape);
+  own.x = car.velocity.dot(left); own.z = car.velocity.dot(nose); own.yaw = car.yawRate; own.m = 1; own.i = 1 / inertia(car);
   still.x = still.z = still.yaw = still.m = still.i = 0;
   const { x, z } = own;
   solve(car, own, still, WALL);
@@ -215,7 +215,7 @@ export function hitWalls(car: CarPhysics) {
 const own: Motion = { x: 0, z: 0, yaw: 0, m: 1, i: 1 }, still: Motion = { x: 0, z: 0, yaw: 0, m: 0, i: 0 };
 
 export interface Body {
-  position: THREE.Vector3; rotation: THREE.Quaternion; velocity: THREE.Vector3; shape: CarShape; mass: number; yawRate?: number;
+  position: THREE.Vector3; rotation: THREE.Quaternion; velocity: THREE.Vector3; shape: CarShape; mass: number; yawRate?: number; /** Yaw inertia per kg. */ inertia?: number;
   /** Speed and spin we gave it that its own driver has not reported back yet. */
   kick?: THREE.Vector3; spin?: number;
   /** Appeared on top of us, so it is let through until it is clear. */
@@ -276,8 +276,8 @@ export function collideCars(car: CarPhysics, other: Body, lead = 0) {
     contact(x - car.position.x, z - car.position.z, nx, nz, x - from.x, z - from.z);
   }
 
-  own.x = car.velocity.x; own.z = car.velocity.z; own.yaw = car.yawRate; own.m = 1 / car.specs.mass; own.i = own.m / inertia(car.shape);
-  rival.x = other.velocity.x; rival.z = other.velocity.z; rival.yaw = other.yawRate ?? 0; rival.m = 1 / other.mass; rival.i = rival.m / inertia(other.shape);
+  own.x = car.velocity.x; own.z = car.velocity.z; own.yaw = car.yawRate; own.m = 1 / car.specs.mass; own.i = own.m / inertia(car);
+  rival.x = other.velocity.x; rival.z = other.velocity.z; rival.yaw = other.yawRate ?? 0; rival.m = 1 / other.mass; rival.i = rival.m / inertia(other);
   solve(car, own, rival, CAR);
   car.velocity.x = own.x; car.velocity.z = own.z;
   car.yawRate = spun(car.yawRate, own.yaw);

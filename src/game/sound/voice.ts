@@ -1,3 +1,4 @@
+import { characterOf } from '../../ac/class.ts';
 import type { Engine } from '../../ac/engine.ts';
 import type { CarSpecs } from '../../ac/pack.ts';
 import { blend, designOf, engineMix, engineWave, motorWave, seamless, soundRpm, type Design, type EngineState } from './engine.ts';
@@ -180,8 +181,8 @@ export class EngineVoice {
   private change(up: boolean, driving: boolean, t: number) {
     const g = this.shift.gain;
     if (up) {
-      const gap = this.car.specs.race ? 0.045 : 0.11;
-      g.setTargetAtTime(this.car.specs.race ? 0.3 : 0.2, t, 0.009); g.setTargetAtTime(1, t + gap, 0.018);
+      const { race } = characterOf(this.car.specs), gap = race ? 0.045 : 0.11;
+      g.setTargetAtTime(race ? 0.3 : 0.2, t, 0.009); g.setTargetAtTime(1, t + gap, 0.018);
       if (driving && !this.recorded && this.design.crackle > 0.45) this.pop(1.1);
     } else this.blip = t;
   }

@@ -4,6 +4,8 @@ import type { Surface } from '../../ac/collider.ts';
 export interface TyreState {
   /** Per wheel, LF RF LR RR: slip angle in radians, load in m/s², how far past its peak (0..1), and what it stands on. */
   angles: readonly number[]; loads: readonly number[]; slips: readonly number[]; under: readonly (Surface | null)[];
+  /** Slip angle at which the tyres hold best, radians; 0.139 if left out. */
+  peak?: number;
   wheelspin: number;
   accel: { long: number };
 }
@@ -17,6 +19,7 @@ const NOMINAL = 9.81 / 4;
  * Measured with test/bench.ts cars: cornering at 0.6 g needs about 0.026 rad of slip angle, 1 g about 0.06, peak grip is
  * at 0.139, full lock from a keyboard sits at 0.13 to 0.17, and `slips` leaves zero at 0.11 and reaches one at 0.27.
  * So scrub fades in from 0.012, squeal from 0.045 to full at the peak, and beyond it the howl takes over.
+ * Tyres that peak earlier or later are heard at the same share of their peak.
  */
 export function tyreMix(s: TyreState, speed: number): TyreMix {
   const v = Math.abs(speed), moving = ramp(v, 2.5, 9), fast = Math.min(1.25, 0.55 + v / 60);
@@ -25,7 +28,7 @@ export function tyreMix(s: TyreState, speed: number): TyreMix {
     let scrub = 0, squeal = 0, howl = 0, right = 0, total = 0;
     for (const i of [a, b]) {
       if (s.under[i]?.kind !== 'road' && s.under[i]?.kind !== 'kerb') continue;
-      const angle = s.angles[i]!, weight = Math.min(1.3, Math.sqrt(Math.max(0, s.loads[i]!) / NOMINAL)) / 2;
+      const angle = (s.angles[i]! * 0.139) / (s.peak ?? 0.139), weight = Math.min(1.3, Math.sqrt(Math.max(0, s.loads[i]!) / NOMINAL)) / 2;
       // Past-peak slip that the angle does not explain is wheelspin or a locked wheel, heard from a standstill too.
       const spin = Math.max(0, s.slips[i]! - Math.min(1, Math.max(0, (angle - 0.11) / 0.16))), rolling = Math.max(moving, spin * Math.min(1, s.wheelspin * 2) * 0.8);
       const past = ramp(angle, 0.15, 0.27);

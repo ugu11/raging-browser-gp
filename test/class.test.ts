@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import type { CarModel } from '../src/ac/car.ts';
+import { classOf, CLASSES, type CarClass, type Words } from '../src/ac/class.ts';
+import type { CarSpecs } from '../src/ac/pack.ts';
+import { CarPhysics, STEP } from '../src/game/physics.ts';
+import { CarView } from '../src/game/view.ts';
+import { flat, launch, shape, slideOf, until } from './bench.ts';
+
+const DEG = 180 / Math.PI, HP = 745.7;
+const car = (mass: number, hp: number, more: Partial<CarSpecs> = {}) => ({ mass, power: hp * HP, ...more });
+
+describe('which class a car is', () => {
+  it.each<[string, CarClass, ReturnType<typeof car>, Words]>([
+    ['hatchback', 'road', car(1100, 130), { name: 'Small Hatch', class: 'street' }],
+    ['Toyota GR Yaris', 'sports', { mass: 1280, power: 200e3 }, { name: 'Toyota GR Yaris', class: 'street', tags: '#Hot hatch | awd | rally' }],
+    ['supercar', 'sports', car(1500, 640), { name: 'Ferrari 488 GTB', class: 'street' }],
+    ['road car tagged gt3', 'sports', car(1430, 500), { name: 'Porsche 911 GT3 RS', class: 'street', tags: '#GT3 | track' }],
+    ['the same without a class', 'sports', car(1430, 500), { name: 'Porsche 911 GT3 RS', tags: 'gt3' }],
+    ['road hypercar', 'sports', car(1395, 1500), { name: 'One', class: 'street', tags: 'hypercar' }],
+    ['McLaren F1', 'sports', car(1140, 618), { name: 'McLaren F1', class: 'street' }],
+    ['drift car', 'sports', car(1250, 900), { name: 'S15', tags: 'formula drift' }],
+    ['GT3', 'gt', car(1260, 500), { name: 'Porsche 911 GT3 R', class: 'race' }],
+    ['GT3 with only a name', 'gt', car(1300, 550), { id: 'some_z4_gt3', name: 'Z4 GT3' }],
+    ['touring car', 'gt', car(1265, 340), { tags: '#Touring | tcr' }],
+    ['race car without details', 'gt', car(1200, 420), { class: 'race' }],
+    ['estate called Touring', 'sports', car(1865, 510), { name: 'BMW M3 Touring', class: 'street' }],
+    ['LMP2', 'prototype', car(950, 600), { tags: '#LMP2' }],
+    ['GTP', 'prototype', car(1030, 670), { tags: 'gtp | endurance' }],
+    ['Le Mans hypercar', 'prototype', car(1040, 680), { class: 'hypercar' }],
+    ['unlabelled prototype', 'prototype', car(930, 600), {}],
+    ['Formula 1', 'formula', car(740, 900), { name: 'Formula Hybrid', tags: '#F1' }],
+    ['open wheeler', 'formula', car(620, 380), { tags: 'open wheeler' }],
+    ['F3', 'formula', car(673, 380), { tags: '#F3' }],
+    ['IndyCar', 'formula', car(770, 700), { tags: 'indycar' }],
+    ['formula car of unknown weight', 'formula', car(1300, 383), { tags: 'f2', unweighed: true }],
+    ['F1 car from before wings', 'sports', car(560, 410), { tags: '#F1', year: 1967 }],
+    ['rally car', 'sports', car(1230, 380), { tags: 'wrc | race' }],
+    ['old racer with little power', 'road', car(700, 80), { tags: 'race' }],
+  ])('%s: %s', (_, want, figures, says) => expect(classOf(figures, says)).toBe(want));
+
+  it('gives cars from before there were classes a sensible one', () => {
+    expect(classOf(car(1300, 530, { race: true }))).toBe('gt');
+    expect(classOf(car(900, 600, { race: true }))).toBe('prototype');
+    expect(classOf(car(660, 750, { race: true }))).toBe('formula');
+    expect(classOf(car(1430, 500, { race: true }), { name: 'Porsche 911 GT3 RS' })).toBe('sports');
+    expect(classOf(car(620, 380), { name: 'Formula 3' })).toBe('formula'); // the old check missed many race cars
+    expect(classOf(car(1100, 130))).toBe('road');
+    // The admin said it is a road car.
+    expect(classOf(car(660, 940, { race: false }), { name: 'Formula X' })).toBe('sports');
+  });
+  it('keeps a class it was given, unless that is not one', () => {
+    expect(classOf(car(1100, 130, { class: 'formula' }), { class: 'street' })).toBe('formula');
+    expect(classOf(car(1100, 130, { class: 'constructor' as CarClass }))).toBe('road');
+  });
+});
+
+/** Typical cars whose mods say nothing about tyres or wings. */
+const TYPICAL: Record<CarClass, [CarSpecs, wheelbase: number]> = {
+  road: [{ mass: 1100, power: 97e3, topSpeed: 55, drive: 'FWD', gears: 5, maxRpm: 6800 }, 2.5],
+  sports: [{ mass: 1280, power: 200e3, topSpeed: 64, drive: 'AWD', gears: 6, maxRpm: 7200 }, 2.56],
+  gt: [{ mass: 1300, power: 395e3, topSpeed: 78, drive: 'RWD', gears: 6, maxRpm: 8000 }, 2.7],
+  prototype: [{ mass: 930, power: 447e3, topSpeed: 91, drive: 'RWD', gears: 6, maxRpm: 9000 }, 2.95],
+  formula: [{ mass: 740, power: 634e3, topSpeed: 94, drive: 'RWD', gears: 8, maxRpm: 12000 }, 3.4],
+};
+const KINDS = Object.keys(TYPICAL) as CarClass[], ground = flat();
+const make = (kind: CarClass, more: Partial<CarSpecs> = {}, wheelbase = TYPICAL[kind][1]) => {
+  const c = new CarPhysics(shape(wheelbase), { ...TYPICAL[kind][0], class: kind, ...more }, ground);
+  c.place(new THREE.Vector3(), 0);
+  return c;
+};
+/** Full lock on keys at a steady speed: g once settled, seconds to 90% of it, and body lean in degrees. */
+const corner = (c: CarPhysics, kmh: number) => {
+  const v = kmh / 3.6, g: number[] = [], was = new THREE.Vector3();
+  launch(c, v);
+  until(c, { steer: 1 }, () => false, 6, () => {
+    g.push(was.lengthSq() ? was.angleTo(c.velocity) * v / STEP / 9.81 : 0);
+    was.copy(c.velocity.setLength(v));
+  });
+  const settled = g.slice(-120).reduce((a, b) => a + b) / 120;
+  return { g: settled, delay: g.findIndex((x) => x > settled * 0.9) * STEP };
+};
+const rising = (v: number[], by = 0) => { for (let i = 1; i < v.length; i++) expect(v[i]!, v.map((x) => x.toFixed(2)).join(' ')).toBeGreaterThan(v[i - 1]! * (1 + by)); };
+
+describe('classes feel different', () => {
+  it('corner harder from road car to formula car, most of all at speed', () => {
+    const at180 = KINDS.map((k) => corner(make(k), 180).g);
+    rising(at180, 0.05);
+    [[1, 1.3], [1.1, 1.5], [1.8, 2.3], [2.5, 3.2], [3.4, 4]].forEach(([lo, hi], i) => { expect(at180[i]).toBeGreaterThan(lo!); expect(at180[i]).toBeLessThan(hi!); });
+    const gain = (k: CarClass) => corner(make(k), 180).g / corner(make(k), 80).g;
+    expect(gain('road')).toBeLessThan(1.15);
+    rising([gain('gt'), gain('prototype'), gain('formula')], 0.1);
+  });
+  it('build cornering force quickest in a formula car, and later the heavier the car', () => {
+    rising((['formula', 'prototype', 'gt'] as const).map((k) => corner(make(k), 100).delay), 0.15);
+    for (const k of ['sports', 'gt'] as const) rising([900, 1300, 1900].map((mass) => corner(make(k, { mass }), 100).delay), 0.05);
+  });
+  it('have downforce in kilos, which presses a heavy car down less', () => {
+    const kilos = (k: CarClass, mass = TYPICAL[k][0].mass) => (make(k, { mass }).ability.downforce * (200 / 3.6) ** 2 * mass) / 9.81;
+    ([['road', 0, 100], ['sports', 0, 100], ['gt', 500, 800], ['prototype', 1000, 1500], ['formula', 1300, 2000]] as const).forEach(([k, lo, hi]) => { expect(kilos(k)).toBeGreaterThan(lo); expect(kilos(k)).toBeLessThan(hi); });
+    expect(kilos('gt', 1400)).toBeCloseTo(kilos('gt', 1300), 0);
+    // It still counts well past 200 km/h.
+    rising([200, 250, 300].map((v) => { const c = make('formula'); launch(c, v / 3.6); return c.loads.reduce((a, b) => a + b); }), 0.1);
+  });
+  it('reach peak grip at a smaller slip angle the closer they are to a formula car', () => {
+    rising([...KINDS].reverse().map((k) => make(k).peak));
+  });
+  it('lean less the more of a race car they are, though they corner harder', () => {
+    const lean = (k: CarClass, long: number, lat: number) => {
+      const root = new THREE.Group(), body = new THREE.Group(), wheels = [0, 1, 2, 3].map(() => new THREE.Group().add(new THREE.Group()));
+      const view = new CarView({ shape: shape(), specs: { ...TYPICAL[k][0], class: k }, instance: () => ({ root, body, wheels, eye: new THREE.Vector3() }) } as unknown as CarModel);
+      view.update(new THREE.Vector3(), new THREE.Quaternion(), 0, 0, { long, lat }, null, STEP);
+      return [body.rotation.z * DEG, body.rotation.x * DEG] as const;
+    };
+    const g = { road: 1.05, sports: 1.15, gt: 1.95, prototype: 2.8, formula: 3.7 }, roll = KINDS.map((k) => lean(k, 0, g[k] * 9.81)[0]);
+    rising([...roll].reverse());
+    expect(roll[0]).toBeGreaterThan(3); expect(roll[2]).toBeGreaterThan(1); expect(roll[2]).toBeLessThan(1.5); expect(roll[4]).toBeLessThan(1);
+    rising(KINDS.map((k) => lean(k, -g[k] * 9.81, 0)[1]).reverse());
+    expect(lean('road', 0, -9.81)[0]).toBeCloseTo(-lean('road', 0, 9.81)[0]);
+  });
+  it('take figures from the mod, within what suits the class', () => {
+    expect(make('gt', { grip: 1.7 }).ability.grip).toBe(1.7);
+    expect(make('gt', { peakSlip: 7.8 }).peak * DEG).toBeCloseTo(7.8);
+    expect(make('gt', { peakSlip: 14 }).peak * DEG).toBeLessThan(CLASSES.gt.peak + 1.01);
+    expect(make('formula', { yawInertia: 3.9 }).inertia).toBeLessThan(make('gt').inertia);
+  });
+});
+
+describe.each(KINDS)('safe on keys, %s', (kind) => {
+  const usual = TYPICAL[kind][0];
+  const cars: [Partial<CarSpecs>, number][] = [[1, 1], [0.7, 1], [1.5, 1], [1, 2], [0.7, 1.7]].flatMap(([m, p]) => (['RWD', 'AWD', 'FWD'] as const).flatMap((drive) => [2.4, 3.3].map((wb) => [{ mass: usual.mass * m!, power: usual.power * p!, drive }, wb] as [Partial<CarSpecs>, number])));
+  // The least helpful figures a mod could bring along.
+  cars.push([{ rearGrip: 0.7, frontWeight: 0.38 }, 2.6], [{ rearGrip: 1.4, peakSlip: 4, yawInertia: 0.7, frontWeight: 0.6 }, 2.6], [{ peakSlip: 14, yawInertia: 3.9 }, 2.6]);
+  const label = (m: Partial<CarSpecs>, wb: number) => `${JSON.stringify(m)} ${wb}`;
+
+  it('does not spin at full lock, whatever the pedals do', () => {
+    for (const [more, wb] of cars) for (const v of [22, 35, 50, 65]) for (const pedals of [{}, { throttle: 1 }, { brake: 1 }]) {
+      const c = make(kind, more, wb);
+      launch(c, v);
+      let worst = 0;
+      until(c, { steer: 1, ...pedals }, () => c.velocity.length() < 5, 3, () => { worst = Math.max(worst, Math.abs(slideOf(c))); });
+      expect(worst * DEG, `${label(more, wb)} ${v} ${JSON.stringify(pedals)}`).toBeLessThan(26);
+    }
+  });
+  it('survives a slalom and gathers up a slide', () => {
+    for (const [more, wb] of cars) {
+      const c = make(kind, more, wb);
+      launch(c, 45);
+      for (let i = 0; i < 8; i++) until(c, { steer: i % 2 ? 1 : -1, throttle: 1 }, () => false, 0.7, () => expect(Math.abs(slideOf(c)) * DEG, label(more, wb)).toBeLessThan(40));
+      until(c, { throttle: 0.5 }, () => false, 3);
+      expect(Math.abs(slideOf(c)) * DEG, label(more, wb)).toBeLessThan(3);
+      const d = make(kind, more, wb);
+      launch(d, 30);
+      d.velocity.applyAxisAngle(new THREE.Vector3(0, 1, 0), 35 / DEG);
+      until(d, {}, () => false, 1.6);
+      expect(Math.abs(slideOf(d)) * DEG, label(more, wb)).toBeLessThan(4);
+    }
+  });
+  it('steps the tail out with the handbrake without going round', () => {
+    const c = make(kind);
+    launch(c, 80 / 3.6);
+    until(c, { steer: 1 }, () => false, 0.2);
+    until(c, { steer: 1, handbrake: true }, () => false, 0.4);
+    let most = 0;
+    until(c, {}, () => false, 1.5, () => { most = Math.max(most, Math.abs(slideOf(c)) * DEG); });
+    expect(most).toBeGreaterThan(12);
+    expect(most).toBeLessThan(45);
+    expect(Math.abs(slideOf(c)) * DEG).toBeLessThan(5);
+  });
+});

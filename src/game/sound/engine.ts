@@ -1,4 +1,5 @@
-import type { Engine } from '../../ac/engine.ts';
+import { characterOf } from '../../ac/class.ts';
+import type { CarFigures, Engine } from '../../ac/engine.ts';
 
 /**
  * Engine sound without recordings. One wave holds four full engine cycles (4 x 720 degrees of crank),
@@ -66,11 +67,11 @@ function family(e: Engine): string {
 }
 
 /** The character of one car. Two cars with the same engine still differ in pipes, roughness and brightness. */
-export function designOf(e: Engine, car: { maxRpm: number; race?: boolean; power: number; mass: number }): Design {
+export function designOf(e: Engine, car: Pick<CarFigures, 'maxRpm' | 'race' | 'class' | 'power' | 'mass'>): Design {
   const vary = (n: number, amount: number) => 1 + (((e.seed * 997 * (n + 1.37)) % 1) - 0.5) * 2 * amount;
   const b = { uneven: 0.04, crackle: 0, level: 1, ...BASE[family(e)] } as Design, sporty = Math.min(1, Math.max(0, (car.power / car.mass - 110) / 160));
   // Turbines smooth and muffle the exhaust; race cars have no silencers.
-  const turbo = e.aspiration === 'turbo', race = !!car.race;
+  const turbo = e.aspiration === 'turbo', race = characterOf(car).race;
   return {
     ...b,
     formants: b.formants.map(([f, q, g], i) => [f * vary(i, 0.13), q * vary(i + 3, 0.15), g * vary(i + 6, 0.2) - (turbo && i === 2 ? 5 : 0) + (race && i === 2 ? 2 : 0)]),

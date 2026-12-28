@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { SPEC_LIMITS, type CatalogChange, type CatalogItem, type SpecChanges } from '../shared/catalog.ts';
+import { isClass } from '../src/ac/class.ts';
 import { ASPIRATIONS, engineCode, ENGINES, type EngineSpecs } from '../src/ac/engine.ts';
 import { Pack } from '../src/ac/pack.ts';
 import type { Bucket } from './bucket.ts';
@@ -214,7 +215,8 @@ function apply(item: CatalogItem, c: CatalogChange) {
       if (typeof v === 'number' && Number.isFinite(v)) s[k] = Math.min(hi, Math.max(lo, v));
     }
     if (['RWD', 'FWD', 'AWD'].includes(c.specs.drive as string)) s.drive = c.specs.drive;
-    if (typeof c.specs.race === 'boolean') s.race = c.specs.race;
+    if (isClass(c.specs.class)) s.class = c.specs.class;
+    else if (typeof c.specs.race === 'boolean') s.race = c.specs.race; // from an admin page opened before there were classes
     const engine = engineChange(c.specs.engine);
     if (engine) s.engine = engine;
     item.specs = Object.keys(s).length ? s : undefined;

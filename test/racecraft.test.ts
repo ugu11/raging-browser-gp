@@ -113,8 +113,8 @@ describe('racing line', () => {
     const slow = mid.limit.reduce((t, v) => t + mid.length / mid.x.length / v, 0);
     expect(seconds).toBeLessThan(slow * 0.95);
   });
-  it('gives speeds a keyboard driver can hold: following it and its colours laps cleanly', () => {
-    const car = new CarPhysics(model.shape, model.specs, track.collider), p = racingPath(track.spline!, car.ability), s0 = track.spawns[0]!, n = p.x.length, gap = p.at[1]!;
+  it.each([['the starter car', {}], ['a GT car', { class: 'gt', mass: 1300, power: 395e3 }], ['a prototype', { class: 'prototype', mass: 930, power: 447e3, topSpeed: 91 }], ['a formula car', { class: 'formula', mass: 740, power: 634e3, topSpeed: 94 }]] as const)('gives speeds a keyboard driver can hold: following it and its colours laps cleanly in %s', (_, specs) => {
+    const car = new CarPhysics(model.shape, { ...model.specs, ...specs }, track.collider), p = racingPath(track.spline!, car.ability), s0 = track.spawns[0]!, n = p.x.length, gap = p.at[1]!;
     car.place(s0.position.clone(), s0.heading);
     let off = 0, worst = 0, t = 0, s = track.spline!.locate(s0.position.x, s0.position.y, s0.position.z).s, gone = 0;
     for (; t < 150 && gone < p.length; t += STEP) {

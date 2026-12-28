@@ -17,6 +17,8 @@ const G = 9.81;
 const RAY_UP = 0.9;
 const DROOP = 0.14;
 const SPRING = 190, DAMPER = 20;
+/** Share of its load a wheel gains per metre it is pushed up out of line with the others. */
+const TWIST = 10;
 const EFFICIENCY = 0.88;
 /** Slightly stronger rear tyres: the car pushes wide before it spins. */
 const REAR_BIAS = 1.08;
@@ -154,6 +156,8 @@ export class CarPhysics {
   private launchRpm: number;
   /** What the ground pushes back with, smoothed; drops over crests and rises in dips. */
   private support = G;
+  /** Per wheel: share of its load it gains, or loses, by standing higher or lower than the others. Smoothed. */
+  private squeezed = [0, 0, 0, 0];
   private rates = { long: 0, lat: 0 };
   /** 0..1, how far the handbrake is up; lags a little so that the help below comes back without a jolt. */
   private pulled = 0;
@@ -196,6 +200,7 @@ export class CarPhysics {
     this.velocity.set(0, 0, 0);
     this.yawRate = this.steer = this.steerAngle = this.sliding = this.pulled = this.held = 0;
     this.fresh = true;
+    this.squeezed.fill(0);
     this.gear = 1;
     this.boost = this.specs.engine?.aspiration === 'turbo' ? 0 : 1;
     this.support = G;
@@ -247,8 +252,11 @@ export class CarPhysics {
     const wings = press(this.downforce * (1 - 0.35 * this.air.dirty), this.velocity.lengthSq());
     this.velocity.addScaledVector(up, -wings * dt);
     if (!count) {
-      // In the air: nose gently follows the flight path.
-      if (this.velocity.lengthSq() > 100) this.alignUp(t2.set(0, 1, 0), 1.2 * dt);
+      // In the air: the nose follows the flight path most of the way, and the car stops leaning to a side.
+      F.set(0, 0, 1).applyQuaternion(this.rotation).setY(0).normalize();
+      const ahead = this.velocity.dot(F);
+      if (this.velocity.lengthSq() > 100) this.alignUp(t2.set(0, 1, 0).addScaledVector(F, -clamp((0.6 * this.velocity.y) / Math.max(10, Math.abs(ahead)), -0.25, 0.25) * Math.sign(ahead)).normalize(), 1.6 * dt);
+      this.squeezed.fill(0);
       this.support = 0;
       return 0;
     }
@@ -264,8 +272,12 @@ export class CarPhysics {
     // Cars with big wings have the springs to carry them: they sink a little, but not onto the road.
     for (let i = 0; i < 4; i++) if (gaps[i]! < DROOP) lift += Math.max(0, G + 0.8 * wings - SPRING * gaps[i]! - DAMPER * vn) / 4;
     this.velocity.addScaledVector(N, Math.min(lift, 200) * dt);
-    // Smoothed so that a rough mesh does not flicker the grip, but a crest or compression still counts.
-    this.support += (clamp(lift, 0.25 * G, 5 * G) - this.support) * Math.min(1, 9 * dt);
+    // Smoothed so that a rough mesh does not flicker the grip, but a crest or compression still counts. Tyres hit by
+    // a landing do not grip many times better: there is a most they get out of it, and it takes them a moment.
+    this.support += (clamp(lift, 0.25 * G, 1.6 * (G + wings)) - this.support) * Math.min(1, (this.support < 0.5 * G ? 5 : 9) * dt);
+    // A wheel on a kerb is pressed on harder, and so is the one across from it. What tilts the whole car does not count.
+    const twist = count === 4 ? (gaps[0]! + gaps[3]! - gaps[1]! - gaps[2]!) / 4 : 0;
+    for (let i = 0; i < 4; i++) this.squeezed[i]! += (clamp((i % 3 ? 1 : -1) * twist * TWIST, -0.25, 0.25) - this.squeezed[i]!) * Math.min(1, 10 * dt);
     if (deepest < -0.1) { // bottomed out: never sink through the road
       this.position.addScaledVector(N, -deepest - 0.1);
       const into = this.velocity.dot(N);
@@ -290,7 +302,7 @@ export class CarPhysics {
       const axle = i < 2 ? front : total - front;
       // Accelerating left presses on the right-hand wheels.
       const side = clamp(axle / 2 + ((i % 2 ? 1 : -1) * roll * axle) / Math.max(total, 1), axle * 0.06, axle * 0.94);
-      loads[i] = gaps[i]! < DROOP ? side : 0;
+      loads[i] = gaps[i]! < DROOP ? side * (1 + this.squeezed[i]!) : 0;
     }
     return total;
   }

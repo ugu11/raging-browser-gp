@@ -506,3 +506,70 @@ describe('where surfaces meet', () => {
     }
   });
 });
+
+describe('kerbs, crests and landings', () => {
+  const road = { kind: 'road', grip: 1, drag: 0 } as const, S = 3000;
+  /** Ground made of strips across the road, each from one z and height to the next. */
+  const strips = (...pts: [z: number, y: number][]) => new Collider(new Float32Array(pts.slice(1).flatMap(([b, yb], i) => { const [a, ya] = pts[i]!; return b - a < 0.1 ? [] : [-S, ya, a, -S, yb, b, S, yb, b, -S, ya, a, S, yb, b, S, ya, a]; })), new Uint8Array(pts.length * 2), [road]);
+  const jump = (specs: CarSpecs, v: number, each: (c: ReturnType<typeof spawn>) => void, keys = {}) => {
+    const c = spawn(specs, strips([-S, 0], [0, 0], [12, 2], [12.01, 0], [S, 0]));
+    c.position.z = -30;
+    launch(c, v);
+    until(c, { throttle: 0.5, ...keys }, () => false, 4, () => each(c));
+    return c;
+  };
+  it('points the nose where the car is falling, not at the horizon', () => {
+    for (const s of [hatch, gt, formula]) {
+      let lowest = 0;
+      const c = jump(s, 40, (c) => { if (!c.grounded && c.position.z > 12) lowest = Math.min(lowest, new THREE.Vector3(0, 0, 1).applyQuaternion(c.rotation).y * DEG); });
+      expect(lowest).toBeLessThan(s === formula ? 0 : -1);
+      expect(lowest).toBeGreaterThan(-12);
+      expect(c.grounded).toBe(4);
+      expect(Math.abs(c.heading) * DEG).toBeLessThan(1);
+    }
+  });
+  it('gives no burst of grip on landing, and lands safely with the keys held', () => {
+    for (const s of [hatch, rally, gt, formula]) for (const steer of [0, 1]) {
+      let flew = false, most = 0, worst = 0;
+      const c = jump(s, 30, (c) => {
+        if (!c.grounded && c.position.z > 12) flew = true;
+        else if (flew) { most = Math.max(most, c.loads.reduce((a, b) => a + b) / (9.81 + Math.min(35, c.ability.downforce * c.velocity.lengthSq()))); worst = Math.max(worst, Math.abs(slideOf(c)) * DEG); }
+      }, { steer, throttle: 1 });
+      expect(flew).toBe(true);
+      expect(most).toBeLessThan(1.61);
+      expect(worst).toBeLessThan(36); // it goes on turning in the air, over a second here
+      expect(Math.abs(slideOf(c)) * DEG).toBeLessThan(12);
+      expect(c.position.y).toBeLessThan(0.3);
+    }
+  });
+  it('presses harder on a wheel that runs over a kerb, a little and without a jolt', () => {
+    // A kerb 4 cm high under the left front wheel only.
+    const kerb = new Collider(new Float32Array([-S, 0, -S, -S, 0, S, S, 0, S, -S, 0, -S, S, 0, S, S, 0, -S, 0.6, 0.04, 1, 0.6, 0.04, 40, 1, 0.04, 40, 0.6, 0.04, 1, 1, 0.04, 40, 1, 0.04, 1]), new Uint8Array(4), [road]);
+    const c = spawn(gt, kerb);
+    until(c, {}, () => false, 0.02);
+    const start = c.loads[0]! / (c.loads[0]! + c.loads[1]!);
+    let was = start, leap = 0;
+    until(c, {}, () => false, 1, () => { const now = c.loads[0]! / (c.loads[0]! + c.loads[1]!); leap = Math.max(leap, Math.abs(now - was)); was = now; });
+    expect(was).toBeGreaterThan(start + 0.02);
+    expect(was).toBeLessThan(0.64);
+    expect(leap).toBeLessThan(0.02);
+    expect(c.loads[3]! / (c.loads[2]! + c.loads[3]!)).toBeGreaterThan(0.52); // and the one across from it
+  });
+  it('stays calm on a rough mesh', () => {
+    let seed = 11;
+    const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5, W = 30, N = 140, cell = 2.5, h = Array.from({ length: (W + 1) * (N + 1) }, () => r() * 0.06);
+    const at = (i: number, j: number) => [(i - W / 2) * cell, h[j * (W + 1) + i]!, (j - 6) * cell], p: number[] = [];
+    for (let j = 0; j < N; j++) for (let i = 0; i < W; i++) p.push(...at(i, j), ...at(i, j + 1), ...at(i + 1, j + 1), ...at(i, j), ...at(i + 1, j + 1), ...at(i + 1, j));
+    const ground = new Collider(new Float32Array(p), new Uint8Array(p.length / 9), [road]);
+    for (const s of [hatch, gt, formula]) for (const keys of [{ throttle: 1 }, { brake: 1 }, {}]) {
+      const c = spawn(s, ground);
+      c.position.y = 0.05;
+      launch(c, 40);
+      let was = c.yawRate, jolt = 0;
+      until(c, keys, () => c.position.z > 300 || c.forwardSpeed < 8, 4, () => { jolt = Math.max(jolt, Math.abs(c.yawRate - was) / STEP); was = c.yawRate; });
+      expect(jolt).toBeLessThan(0.5);
+      expect(Math.abs(c.heading) * DEG).toBeLessThan(1);
+      expect(Math.abs(c.position.x)).toBeLessThan(0.5);
+    }
+  });
+});

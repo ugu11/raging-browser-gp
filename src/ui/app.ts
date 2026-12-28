@@ -279,7 +279,7 @@ export class App {
   async practice() {
     await this.loadCatalog(2000);
     const { car, track, volume } = this.saved;
-    return this.enter(({ track: t, drivers }) => new RaceSession(this.stage, t, drivers, 0, null, volume, () => this.open('menu')), [{ slot: 0, name: 'You', car, me: true }], track);
+    return this.enter(({ track: t, drivers }) => new RaceSession(this.stage, t, drivers, null, null, volume, () => this.open('menu')), [{ slot: 0, name: 'You', car, me: true }], track);
   }
   private endSession() {
     this.session?.dispose();
@@ -354,7 +354,7 @@ export class App {
     if (net !== this.net || s?.phase !== 'race') return;
     const racers = s.players.filter((p) => p.racing).map((p) => ({ slot: p.slot, name: p.name, car: p.car, me: p.id === id }));
     if (!racers.some((r) => r.me)) return;
-    const ok = await this.enter(({ track, drivers }) => new RaceSession(this.stage, track, drivers, s.settings.laps, {
+    const ok = await this.enter(({ track, drivers }) => new RaceSession(this.stage, track, drivers, s.settings, {
       now: () => net.now(),
       sendState: (b) => net.sendState(b),
       lap: (laps, best, total, finished, penalty) => net.send({ t: 'lap', laps, best, total, finished, penalty }),

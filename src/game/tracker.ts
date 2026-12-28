@@ -23,6 +23,8 @@ export class LapTracker {
   /** Metres along the line. */
   s = 0;
   readonly totalLaps: number;
+  /** The race ends for this car the first time it completes a lap after this many seconds. 0 for no limit. */
+  readonly timeLimit: number;
   private track: Track;
   private travel = 0;
   private last = new THREE.Vector3();
@@ -39,8 +41,9 @@ export class LapTracker {
   private owed = 0;
 
   /** `totalLaps` 0 means unlimited practice. */
-  constructor(track: Track, spawn: Spawn, totalLaps: number) {
+  constructor(track: Track, spawn: Spawn, totalLaps: number, timeLimit = 0) {
     this.track = track;
+    this.timeLimit = timeLimit;
     this.totalLaps = track.spline && !track.spline.closed ? 1 : totalLaps;
     this.safe = { position: spawn.position.clone(), heading: spawn.heading };
     this.last.copy(spawn.position);
@@ -79,7 +82,7 @@ export class LapTracker {
     this.lapValid = true;
     this.lapStart = time;
     this.laps++;
-    if (this.totalLaps && this.laps >= this.totalLaps) this.finished = true;
+    if ((this.totalLaps && this.laps >= this.totalLaps) || (this.timeLimit && time >= this.timeLimit)) { this.finished = true; this.progress = this.laps; }
     return lap;
   }
 

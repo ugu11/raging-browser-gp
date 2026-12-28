@@ -51,9 +51,19 @@ The **racing line** runs along the road ahead: green means your speed is fine, a
 
 Follow another car closely and its **slipstream** cuts your drag, so you gain on the straights. In corners the same disturbed air costs downforce, mostly at the front of race cars. Turbo engines take a moment to build boost. Tyres do not wear.
 
-In a race the board shows the gap to every driver in seconds: − is ahead of you, + is behind.
+In laps and endurance races the board shows the gap to every driver in seconds: − is ahead of you, + is behind.
 
 Barriers, posts and other cars are solid. Glancing hits scrape along, and catching something off centre turns the car. After a reset, other cars pass through you for two seconds.
+
+### Types of race
+
+The host picks one of three types of race in the lobby:
+
+- **Laps**: a set number of laps, everyone starting together, as in GT or Formula racing. First over the line wins.
+- **Endurance**: a set time, from 5 minutes to 24 hours. The most laps wins. When time is up, everyone finishes the lap they are on. Cars that finish the same number of laps are ranked by when they crossed the line.
+- **Rally stage**: one run from start to finish against the clock. Drivers set off from the same spot 10 seconds apart and cannot touch each other. The board compares times at the same point of the stage, so − means they are faster than you there.
+
+On a point-to-point road, a race of any type is one run to the end, so use a circuit for the first two. On a circuit, a rally stage is one lap.
 
 ### Track limits
 
@@ -173,6 +183,6 @@ Each browser simulates its own car and reports its own laps, so races and leader
 ```sh
 npm test                          # formats, physics, laps, lobby server
 node test/bench.ts                # handling figures for three reference cars
-npm run build && npm run test:e2e # a whole race in two browsers, the admin page and accounts (needs Chrome)
+npm run build && npm run test:e2e # whole races of every type in two browsers, the admin page and accounts (needs Chrome)
 npm run test:sound # renders and measures the sound, and writes samples to test/output (needs Chrome)
 ```

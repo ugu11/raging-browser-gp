@@ -5,7 +5,7 @@ import { loadTrack, type Track } from '../src/ac/track.ts';
 import { buildBuiltinCar, buildBuiltinTrack } from '../src/builtin.ts';
 import { airAround } from '../src/game/air.ts';
 import type { Body } from '../src/game/collision.ts';
-import { gapText, gapTo, Pace } from '../src/game/gaps.ts';
+import { gapText, gapTo, Pace, stageGapText } from '../src/game/gaps.ts';
 import { CarPhysics, STEP } from '../src/game/physics.ts';
 import { racingPath, RacingLine } from '../src/game/racing-line.ts';
 import { CARS, shape, spawn, until } from './bench.ts';
@@ -71,6 +71,17 @@ describe('time gaps', () => {
     expect(gapText(me, ahead, 3)).toBe('');
     expect(gapText(new Pace(), ahead, 3)).toBe('');
     expect(gapText(drive(new Pace(), 0, 0.05, 0, 50), drive(new Pace(), 0, 0.02, 0, 50), 9)).toBe('+1 lap');
+  });
+  it('compares rally drivers by their own clocks, not by place on the road', () => {
+    const early = drive(new Pace(), 0, 0.01, 0, 50), late = drive(new Pace(), 0, 0.0125, 0, 20); // set off 30 s later and is faster
+    expect(stageGapText(gapTo(late, early, 1))).toBe('+5.0');
+    expect(stageGapText(gapTo(early, late, 1))).toBe('−5.0');
+    expect(gapTo(new Pace(), new Pace(), 1)).toBeNull();
+  });
+  it('stops the clock at the finish even when nobody knows how many laps there will be', () => {
+    const first = drive(new Pace(), 0, 0.05, 0, 60), second = drive(new Pace(), 0, 0.048, 0, 62.5);
+    first.add(3, 60.05, true); first.add(3, 200, true); second.add(3, 62.55, true); second.add(3, 200, true);
+    expect(gapTo(first, second, 0)!).toBeCloseTo(2.5, 1);
   });
   it('freezes at the finish, and forgets ground lost to a reset', () => {
     const me = drive(new Pace(), 0, 0.05, 0, 20), other = drive(new Pace(), 0, 0.04, 0, 25);

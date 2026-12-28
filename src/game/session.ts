@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { encodeState, SEND_HZ, type CarState } from '../../shared/protocol.ts';
+import { encodeState, RALLY_GAP, SEND_HZ, type CarState, type Format } from '../../shared/protocol.ts';
 import type { CarModel } from '../ac/car.ts';
-import type { Track } from '../ac/track.ts';
+import type { Spawn, Track } from '../ac/track.ts';
 import { airAround, type Air } from './air.ts';
 import { CAMERAS, CameraRig } from './camera.ts';
-import { gapText, Pace } from './gaps.ts';
+import { gapText, gapTo, Pace, stageGapText } from './gaps.ts';
 import { Hud, type Standing } from './hud.ts';
 import { Input } from './input.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
@@ -44,7 +44,7 @@ export class RaceSession {
   private input: Input;
   private view: CarView;
   private rig = new CameraRig();
-  private remotes = new Map<number, RemoteCar & { name: string; pace: Pace }>();
+  private remotes = new Map<number, RemoteCar & { name: string; pace: Pace; delay: number }>();
   private skids = new SkidMarks();
   private sound: Sound;
   private pace = new Pace();
@@ -59,26 +59,36 @@ export class RaceSession {
   private sendTimer = 0;
   private lodTimer = 0;
   private started = false;
+  private rally: boolean;
+  /** Seconds after the first car that this one sets off. Only on rally stages. */
+  private delay = 0;
+  /** When the race began, on the clock all browsers share, in ms. */
+  private startedAt: number | null = null;
+  private onLineUp = false;
+  private timeUp = false;
   private airborne = 0;
   private pos = new THREE.Vector3();
   private rot = new THREE.Quaternion();
 
-  constructor(stage: Stage, track: Track, drivers: Driver[], laps: number, link: OnlineLink | null, volume: number, onMenu: () => void) {
+  constructor(stage: Stage, track: Track, drivers: Driver[], format: Format | null, link: OnlineLink | null, volume: number, onMenu: () => void) {
     this.stage = stage; this.track = track; this.link = link;
     this.me = drivers.find((d) => d.me)!;
     // Grid order follows lobby slots, without gaps.
     const grid = [...drivers].sort((a, b) => a.slot - b.slot);
     const spawnOf = (d: Driver) => track.spawns[grid.indexOf(d) % track.spawns.length]!;
+    this.rally = format?.mode === 'rally';
+    const delayOf = (d: Driver) => (this.rally ? grid.indexOf(d) * RALLY_GAP : 0);
+    this.delay = delayOf(this.me);
     const spawn = spawnOf(this.me);
     this.car = new CarPhysics(this.me.model.shape, this.me.model.specs, track.collider);
     this.car.place(spawn.position, spawn.heading);
     this.view = new CarView(this.me.model);
-    this.tracker = new LapTracker(track, spawn, laps);
+    this.tracker = new LapTracker(track, this.rally ? track.spawns[0]! : spawn, !format || format.mode === 'endurance' ? 0 : this.rally ? 1 : format.laps, format?.mode === 'endurance' ? format.minutes * 60 : 0);
     this.limits = new TrackLimits(track, this.tracker, !link ? 'lap' : link.limits ? 'race' : 'off');
     stage.scene.add(track.group, this.view.root, this.skids.mesh);
     for (const d of drivers) {
       if (d.me) continue;
-      const r = Object.assign(new RemoteCar(d.model, d.name, spawnOf(d)), { name: d.name, pace: new Pace() });
+      const r = Object.assign(new RemoteCar(d.model, d.name, spawnOf(d)), { name: d.name, pace: new Pace(), delay: delayOf(d) });
       this.remotes.set(d.slot, r);
       stage.scene.add(r.view.root);
     }
@@ -112,13 +122,15 @@ export class RaceSession {
   receive(slot: number, s: CarState) {
     const r = this.remotes.get(slot);
     r?.push(s);
-    if (this.started) r?.pace.add(s.progress, s.time / 1000);
+    if (r && this.startedAt !== null) { const t = (s.time - this.startedAt) / 1000 - r.delay; if (t >= 0) r.pace.add(s.progress, t, s.done); }
   }
   dropDriver(slot: number) { const r = this.remotes.get(slot); if (r) { r.view.dispose(); this.remotes.delete(slot); } }
 
   private reset() {
-    const s = this.tracker.respawn();
     this.limits.reset();
+    this.place(this.tracker.respawn());
+  }
+  private place(s: Spawn) {
     contact.copy(s.position).y += 0.15;
     this.car.place(contact, s.heading);
     this.car.untouchable = RESET_GRACE;
@@ -128,13 +140,18 @@ export class RaceSession {
 
   private countdown() {
     if (this.started || !this.link) return;
-    const at = this.link.startAt();
-    if (at === null) return;
-    const left = (at - this.link.now()) / 1000;
+    this.startedAt ??= this.link.startAt();
+    if (this.startedAt === null) return;
+    const left = (this.startedAt - this.link.now()) / 1000 + this.delay;
+    if (this.rally) {
+      if (left > 5) { this.hud.note(`You start in ${Math.ceil(left)} s`); return; }
+      // Everyone sets off from the same place, so that the times compare.
+      if (!this.onLineUp) { this.onLineUp = true; this.place(this.track.spawns[0]!); this.hud.note(''); }
+    }
     if (left <= 0) {
       this.started = true;
       // Lap one is timed from the moment the lights go out, wherever this client's frame lands.
-      this.time = Math.min(-left, 2);
+      this.time = -left;
       this.tracker.start(0);
       this.hud.lights('go');
       this.hud.note('');
@@ -154,13 +171,19 @@ export class RaceSession {
 
     const controls = !this.started ? null : tracker.finished ? COAST : this.input.read();
     if (controls === COAST && Math.abs(car.forwardSpeed) < 1) car.velocity.set(0, 0, 0);
-    car.air = airAround(car, [...this.remotes.values()].map((r) => r.ahead), this.air);
+    car.air = airAround(car, this.rally ? [] : [...this.remotes.values()].map((r) => r.ahead), this.air);
     this.accumulator = Math.min(this.accumulator + dt, 0.15);
+    if (this.started && this.startedAt !== null && !tracker.finished) {
+      // The race goes on while a browser is stuck or its tab is hidden, and so does its clock.
+      const missed = (now - this.startedAt) / 1000 - this.delay - this.accumulator - this.time;
+      if (missed > 0.25) this.time += missed;
+      if (tracker.timeLimit && !this.timeUp && this.time >= tracker.timeLimit) { this.timeUp = true; this.hud.note('Time is up. Finish this lap', 5); }
+    }
     while (this.accumulator >= STEP) {
       this.accumulator -= STEP;
       if (!controls) { car.step({ throttle: 0, brake: 0, steer: 0, handbrake: true }); continue; }
       car.step(controls === COAST && car.forwardSpeed < 2 ? { ...COAST, brake: 0, handbrake: true } : controls);
-      if (link?.collisions) {
+      if (link?.collisions && !this.rally) {
         contact.copy(car.velocity);
         for (const r of this.remotes.values()) collideCars(car, r.ahead, -this.accumulator); // this step is that long before `now`
         if (!contact.equals(car.velocity)) limits.touched();
@@ -184,17 +207,24 @@ export class RaceSession {
     if (link && this.sendTimer >= 1 / SEND_HZ) {
       this.sendTimer %= 1 / SEND_HZ;
       const p = car.position, q = car.rotation, v = car.velocity;
-      link.sendState(encodeState({ time: now - this.accumulator * 1000, x: p.x, y: p.y, z: p.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, vx: v.x, vy: v.y, vz: v.z, steer: car.steerAngle, rpm: car.rpm, gear: car.gear, braking: car.braking, sliding: car.sliding > 0.4, throttle: car.throttle > 0, progress: tracker.progress }));
+      link.sendState(encodeState({ time: now - this.accumulator * 1000, x: p.x, y: p.y, z: p.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, vx: v.x, vy: v.y, vz: v.z, steer: car.steerAngle, rpm: car.rpm, gear: car.gear, braking: car.braking, sliding: car.sliding > 0.4, throttle: car.throttle > 0, done: tracker.finished, progress: tracker.progress }));
     }
     if ((this.lodTimer += dt) > 0.25) { this.lodTimer = 0; track.updateLods(this.stage.camera.position); }
 
-    if (link && this.started) this.pace.add(tracker.progress, (now - this.accumulator * 1000) / 1000);
+    if (this.started && this.startedAt !== null) this.pace.add(tracker.progress, (now - this.startedAt) / 1000 - this.delay - this.accumulator, tracker.finished);
     this.guide?.update(tracker.s, Math.max(0, speed));
     this.hud.frame(speed, car.rpm, car.specs.maxRpm, car.gear, this.air.tow);
-    const standings: Standing[] = [{ name: this.me.name, me: true, progress: tracker.progress, x: this.pos.x, z: this.pos.z, done: tracker.finished, offline: false, gap: '' }];
-    for (const [slot, r] of this.remotes) standings.push({ name: r.name, me: false, progress: r.state?.progress ?? -1, x: r.position.x, z: r.position.z, done: !!tracker.totalLaps && (r.state?.progress ?? 0) >= tracker.totalLaps, offline: !!link?.offline(slot), gap: this.started ? gapText(this.pace, r.pace, tracker.totalLaps) : '' });
+    const standings: Standing[] = [{ name: this.me.name, me: true, rank: !this.rally ? tracker.progress : this.started ? 0 : -1e6 - 1, x: this.pos.x, z: this.pos.z, done: tracker.finished, offline: false, gap: '' }];
+    for (const [slot, r] of this.remotes) {
+      const progress = r.state?.progress ?? -1, behind = this.rally ? gapTo(this.pace, r.pace, 1) : null;
+      standings.push({
+        name: r.name, me: false, x: r.position.x, z: r.position.z, done: !!r.state?.done, offline: !!link?.offline(slot),
+        rank: !this.rally ? progress : behind === null ? progress - 1e6 : -behind, // last until there is a time to compare
+        gap: this.rally ? stageGapText(behind) : this.started ? gapText(this.pace, r.pace, tracker.totalLaps) : '',
+      });
+    }
     this.hud.slow(performance.now(), {
-      lap: tracker.laps + 1, total: tracker.totalLaps, current: this.started && !tracker.finished ? this.time - tracker.lapStart : null,
+      lap: tracker.finished ? tracker.laps : tracker.laps + 1, total: tracker.totalLaps, left: tracker.timeLimit ? tracker.timeLimit - this.time : null, stage: this.rally ? tracker.progress : null, current: this.started && !tracker.finished ? this.time - tracker.lapStart : null,
       last: tracker.lapTimes.at(-1), best: tracker.best, valid: tracker.lapValid, lastValid: tracker.lapsValid.at(-1) !== false, warnings: limits.warnings, penalty: limits.penalty, standings, online: !!link, net: `${this.stage.fps} fps${link ? `  ${link.status()}` : ''}`,
     });
     if (this.started && !tracker.finished) {

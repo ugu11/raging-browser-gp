@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { MAX_PLAYERS } from '../../shared/protocol.ts';
+import { MAX_PLAYERS, RALLY_GAP, type Mode, type Result } from '../../shared/protocol.ts';
 import { isBuiltin } from '../builtin.ts';
 import { clock } from '../game/hud.ts';
 import type { Quality } from '../game/stage.ts';
@@ -97,8 +97,22 @@ function TrackRow({ app, choice, onPick }: P & { choice: App['saved']['track']; 
   </div>;
 }
 
+const RACES: [Mode, string, string][] = [
+  ['laps', 'Laps', 'Everyone starts together. The first to finish the laps wins.'],
+  ['endurance', 'Endurance', 'Whoever goes furthest before time runs out wins. When it does, everyone finishes the lap they are on. Needs a circuit.'],
+  ['rally', 'Rally stage', `One run from start to finish against the clock. Drivers set off ${RALLY_GAP} seconds apart and cannot touch each other. On a circuit the stage is one lap.`],
+];
+const TIMES = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440];
+const duration = (m: number) => [m >= 60 && `${Math.floor(m / 60)} h`, m % 60 && `${m % 60} min`].filter(Boolean).join(' ');
+
+function Stepper({ host, value, less, more, names, set }: { host: boolean; value: string; less?: number; more?: number; names: [string, string]; set: (v: number) => void }) {
+  if (!host) return <b>{value}</b>;
+  return <div class="stepper"><button aria-label={names[0]} disabled={less === undefined} onClick={() => set(less!)}>−</button><b>{value}</b><button aria-label={names[1]} disabled={more === undefined} onClick={() => set(more!)}>+</button></div>;
+}
+
 function Lobby({ app }: P) {
   const l = app.lobby!, me = app.self, host = app.isHost, sync = app.sync!, limits = l.settings.limits !== false;
+  const { laps, minutes } = l.settings, race = RACES.find(([m]) => m === l.settings.mode) ?? RACES[0]!, [mode] = race;
   const [copied, setCopied] = useState(false);
   const link = `${location.origin}/#${l.code}`;
   const waiting = l.players.filter((p) => p.id !== l.hostId && !p.ready && p.connected).length;
@@ -118,11 +132,13 @@ function Lobby({ app }: P) {
     <h2>Race</h2>
     <TrackRow app={app} choice={l.settings.track} onPick={host ? () => app.open('tracks') : undefined} />
     <Times app={app} track={l.settings.track} />
+    {host ? <div class="row" role="group" aria-label="Race type">{RACES.map(([m, name]) => <button key={m} aria-pressed={m === mode} onClick={() => app.setLobby({ mode: m })}>{name}</button>)}</div> : <b>{race[1]}</b>}
+    <p class="hint">{race[2]}</p>
     <div class="options">
-      <span>Laps</span>
-      {host ? <div class="stepper"><button aria-label="Fewer laps" disabled={l.settings.laps <= 1} onClick={() => app.setLobby({ laps: l.settings.laps - 1 })}>−</button><b>{l.settings.laps}</b><button aria-label="More laps" disabled={l.settings.laps >= 99} onClick={() => app.setLobby({ laps: l.settings.laps + 1 })}>+</button></div> : <b>{l.settings.laps}</b>}
-      <span>Car contact</span>
-      {host ? <button class="switch" role="switch" aria-checked={l.settings.collisions} onClick={() => app.setLobby({ collisions: !l.settings.collisions })}>{l.settings.collisions ? 'On' : 'Off'}</button> : <b>{l.settings.collisions ? 'On' : 'Off'}</b>}
+      {mode === 'laps' && <><span>Laps</span><Stepper host={host} value={String(laps)} names={['Fewer laps', 'More laps']} less={laps > 1 ? laps - 1 : undefined} more={laps < 99 ? laps + 1 : undefined} set={(laps) => app.setLobby({ laps })} /></>}
+      {mode === 'endurance' && <><span>Length</span><Stepper host={host} value={duration(minutes)} names={['Shorter race', 'Longer race']} less={TIMES.findLast((t) => t < minutes)} more={TIMES.find((t) => t > minutes)} set={(minutes) => app.setLobby({ minutes })} /></>}
+      {mode !== 'rally' && <><span>Car contact</span>
+      {host ? <button class="switch" role="switch" aria-checked={l.settings.collisions} onClick={() => app.setLobby({ collisions: !l.settings.collisions })}>{l.settings.collisions ? 'On' : 'Off'}</button> : <b>{l.settings.collisions ? 'On' : 'Off'}</b>}</>}
       <span>Track limits</span>
       {host ? <button class="switch" role="switch" aria-label="Track limits" aria-checked={limits} onClick={() => app.setLobby({ limits: !limits })}>{limits ? 'On' : 'Off'}</button> : <b>{limits ? 'On' : 'Off'}</b>}
     </div>
@@ -135,12 +151,14 @@ function Lobby({ app }: P) {
 }
 
 function Results({ app }: P) {
-  const l = app.lobby!, best = Math.min(...l.results.map((r) => r.bestLap ?? Infinity)), first = l.results[0]?.time;
+  const l = app.lobby!, best = Math.min(...l.results.map((r) => r.bestLap ?? Infinity)), first = l.results[0]?.time, long = l.settings.mode === 'endurance', most = l.results[0]?.laps ?? 0;
+  const laps = (n: number) => `${n} ${n === 1 ? 'lap' : 'laps'}`;
+  const outcome = (r: Result, i: number) => (long && i && r.laps < most ? `−${laps(most - r.laps)}` : r.time === null ? 'Not finished' : i && first ? `+${(r.time - first).toFixed(3)}` : long ? laps(r.laps) : clock(r.time));
   return <>
     <h2>Results <span>{l.settings.track.name}</span></h2>
     <ol class="results">{l.results.map((r, i) => <li key={r.id} class={r.id === app.net?.id ? 'me' : ''}>
       <i>{i + 1}</i><div><b>{r.name}</b><span>{r.car}</span></div>
-      <div class="times"><b>{r.time === null ? 'Not finished' : i && first ? `+${(r.time - first).toFixed(3)}` : clock(r.time)}</b>{r.time !== null && r.penalty > 0 && <span>Includes +{r.penalty} s penalty</span>}<span class={r.bestLap === best ? 'fastest' : ''}>{r.bestLap === null ? 'No valid lap' : `Best ${clock(r.bestLap)}`}</span></div>
+      <div class="times"><b>{outcome(r, i)}</b>{r.time !== null && r.penalty > 0 && <span>Includes +{r.penalty} s penalty</span>}<span class={r.bestLap === best ? 'fastest' : ''}>{r.bestLap === null ? 'No valid lap' : `Best ${clock(r.bestLap)}`}</span></div>
     </li>)}</ol>
     {app.isHost ? <button class="primary wide" onClick={() => app.net!.send({ t: 'back' })}>Back to lobby</button> : <p class="hint">Waiting for the host to open the next race</p>}
     <Times app={app} track={l.settings.track} />

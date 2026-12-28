@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { CODE_LENGTH, CODE_RE, MAX_PLAYERS, PENALTY_SECONDS, SEND_HZ, STATE_BYTES, type CarChoice, type ClientMessage, type LobbyState, type Player, type Result, type ServerMessage, type Settings } from '../shared/protocol.ts';
+import { CODE_LENGTH, CODE_RE, MAX_MINUTES, MAX_PLAYERS, MODES, PENALTY_SECONDS, RALLY_GAP, SEND_HZ, STATE_BYTES, type CarChoice, type ClientMessage, type LobbyState, type Player, type Result, type ServerMessage, type Settings } from '../shared/protocol.ts';
 
 export interface Socket { send(data: string | Uint8Array): void; close(): void; buffered(): number }
 
@@ -31,10 +31,10 @@ function cleanCar(c: unknown): CarChoice | null {
 function cleanSettings(s: unknown): Settings | null {
   const v = s as Settings | undefined;
   if (!v?.track || typeof v.track.key !== 'string' || !KEY_RE.test(v.track.key)) return null;
-  const laps = Math.round(Number(v.laps));
+  const laps = Math.round(Number(v.laps)), minutes = Math.round(Number(v.minutes));
   return {
     track: { key: v.track.key, layout: text(v.track.layout, 120), name: text(v.track.name, 80) || 'Track' },
-    laps: laps >= 1 && laps <= 99 ? laps : 3, collisions: v.collisions !== false, limits: v.limits !== false,
+    mode: MODES.includes(v.mode) ? v.mode : 'laps', laps: laps >= 1 && laps <= 99 ? laps : 3, minutes: minutes >= 1 && minutes <= MAX_MINUTES ? minutes : 20, collisions: v.collisions !== false, limits: v.limits !== false,
   };
 }
 
@@ -42,7 +42,7 @@ export class Lobby {
   readonly code: string;
   readonly members: Member[] = [];
   phase: LobbyState['phase'] = 'lobby';
-  settings: Settings = { track: { key: 'builtin-track', layout: '', name: 'Starter Raceway' }, laps: 3, collisions: true, limits: true };
+  settings: Settings = { track: { key: 'builtin-track', layout: '', name: 'Starter Raceway' }, mode: 'laps', laps: 3, minutes: 20, collisions: true, limits: true };
   private password: Buffer | null;
   private hostId = '';
   private startAt: number | null = null;
@@ -194,14 +194,26 @@ export class Lobby {
     if (!this.finishing && racing.some((m) => m.total !== null)) {
       this.finishing = true;
       clearTimeout(this.raceTimer);
-      this.raceTimer = setTimeout(() => this.finish(), timing.finishWaitMs);
+      this.raceTimer = setTimeout(() => this.finish(), this.finishWait(racing));
     }
+  }
+  /** How long the others get once the first driver has finished, in ms. */
+  private finishWait(racing: Member[]) {
+    const { mode } = this.settings, usual = timing.finishWaitMs;
+    // The last to set off may still be waiting for their turn, and stages spread people out.
+    if (mode === 'rally') return usual * 2 + RALLY_GAP * 1000 * (racing.length - 1);
+    if (mode !== 'endurance') return usual;
+    // Everyone gets to complete the lap they are on, however long the track is.
+    const lap = Math.max(...racing.map((m) => m.best ?? 0), ...racing.map((m) => (m.total ? m.total / m.laps : 0)));
+    return Math.max(usual, Math.min(30 * 60, lap * 1.5) * 1000);
   }
   private finish() {
     const progress = (m: Member) => (m.latest ? new DataView(m.latest.buffer, m.latest.byteOffset).getFloat32(38, true) || 0 : 0);
     const time = (m: Member) => (m.total === null ? null : m.total + m.penalty);
+    // Endurance is about distance: a car that stopped on its last lap still beats one that covered less.
+    const laps = (a: Member, b: Member) => (this.settings.mode === 'endurance' ? b.laps - a.laps : 0);
     this.results = this.members.filter((m) => m.racing)
-      .sort((a, b) => (time(a) ?? Infinity) - (time(b) ?? Infinity) || b.laps - a.laps || progress(b) - progress(a))
+      .sort((a, b) => laps(a, b) || (time(a) ?? Infinity) - (time(b) ?? Infinity) || b.laps - a.laps || progress(b) - progress(a))
       .map((m) => ({ id: m.id, name: m.name, car: m.car.name, time: time(m), bestLap: m.best, laps: m.laps, penalty: m.penalty }));
     this.stopRace();
     this.phase = 'results';

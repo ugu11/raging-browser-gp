@@ -5,6 +5,7 @@ import { parseKn5, walk } from '../src/ac/kn5.ts';
 import { loadTrack, type Track } from '../src/ac/track.ts';
 import { buildBuiltinCar, buildBuiltinTrack } from '../src/builtin.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from '../src/game/physics.ts';
+import { Spline } from '../src/ac/spline.ts';
 import { LapTracker } from '../src/game/tracker.ts';
 import { autopilot, gpu, limits, type Model } from './helpers.ts';
 
@@ -108,6 +109,25 @@ describe('racing', () => {
     expect(laps.lapTimes[0]! + laps.lapTimes[1]!).toBeCloseTo(t, 1);
     expect(laps.lapTimes[1]!).toBeGreaterThan(30);
     expect(off * STEP).toBeLessThan(15);
+  });
+  it('ends a timed race at the first line crossed after time is up', () => {
+    const laps = new LapTracker(track, track.spawns[0]!, 0, 100), line = track.spline!, at = new THREE.Vector3(), from = laps.s;
+    laps.start(0);
+    // 40 seconds a lap
+    for (let t = 0; t < 200 && !laps.finished; t += 0.05) { const p = line.sample(from + (line.length * t) / 40); laps.update(at.set(p.x, p.y, p.z), p.heading, 50, true, t); }
+    expect([laps.laps, laps.progress]).toEqual([3, 3]);
+    expect(laps.lapTimes.reduce((a, b) => a + b, 0)).toBeGreaterThan(120);
+  });
+  it('runs a point-to-point stage once, from the first slot to the end', () => {
+    const { x, y, z, left, right, ...rest } = track.spline!.line, half = (v: Float32Array) => v.slice(0, v.length >> 1);
+    const road = new Spline({ ...rest, x: half(x), y: half(y), z: half(z), left: half(left), right: half(right) }), at = new THREE.Vector3();
+    expect(road.closed).toBe(false);
+    const p0 = road.sample(20), laps = new LapTracker({ ...track, spline: road }, { position: new THREE.Vector3(p0.x, p0.y, p0.z), heading: p0.heading }, 1);
+    laps.start(0);
+    let t = 0;
+    for (; t < 200 && !laps.finished; t += 0.05) { const p = road.sample(20 + 30 * t); laps.update(at.set(p.x, p.y, p.z), p.heading, 30, true, t); }
+    expect([laps.laps, laps.progress]).toEqual([1, 1]);
+    expect(laps.lapTimes[0]!).toBeCloseTo((road.length - 23) / 30, 0);
   });
   it('does not count driving backwards over the line', () => {
     const laps = new LapTracker(track, track.spawns[0]!, 3), line = track.spline!, at = new THREE.Vector3();

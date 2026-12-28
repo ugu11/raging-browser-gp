@@ -6,9 +6,19 @@ export const SEND_HZ = 30;
 /** Each penalty for exceeding track limits. */
 export const PENALTY_SECONDS = 5;
 
+/** Seconds between two drivers setting off on a rally stage. */
+export const RALLY_GAP = 10;
+
+/** `laps`: first to the end of a number of laps. `endurance`: most laps in a set time. `rally`: one at a time against the clock, start to finish. */
+export type Mode = 'laps' | 'endurance' | 'rally';
+export const MODES: readonly Mode[] = ['laps', 'endurance', 'rally'];
+/** The longest endurance race, in minutes. */
+export const MAX_MINUTES = 24 * 60;
+export interface Format { mode: Mode; laps: number; minutes: number }
+
 export interface CarChoice { key: string; name: string; skin?: string }
 export interface TrackChoice { key: string; layout: string; name: string }
-export interface Settings { track: TrackChoice; laps: number; collisions: boolean; limits: boolean }
+export interface Settings extends Format { track: TrackChoice; collisions: boolean; limits: boolean }
 export interface Player {
   id: string;
   slot: number;
@@ -74,6 +84,8 @@ export interface CarState {
   vx: number; vy: number; vz: number;
   steer: number; rpm: number; gear: number;
   braking: boolean; sliding: boolean; throttle: boolean;
+  /** has finished the race */
+  done?: boolean;
   progress: number;
 }
 const i16 = (v: number) => Math.max(-32767, Math.min(32767, Math.round(v)));
@@ -86,7 +98,7 @@ export function encodeState(s: CarState): ArrayBuffer {
   [s.vx, s.vy, s.vz].forEach((q, i) => v.setInt16(28 + i * 2, i16(q * 100), true));
   v.setInt8(34, Math.max(-127, Math.min(127, Math.round(s.steer * 127))));
   v.setUint8(35, Math.max(0, Math.min(255, Math.round(s.rpm / 80))));
-  v.setUint8(36, (s.braking ? 1 : 0) | (s.sliding ? 2 : 0) | (s.throttle ? 4 : 0));
+  v.setUint8(36, (s.braking ? 1 : 0) | (s.sliding ? 2 : 0) | (s.throttle ? 4 : 0) | (s.done ? 8 : 0));
   v.setUint8(37, s.gear + 1);
   v.setFloat32(38, s.progress, true);
   return v.buffer;
@@ -99,7 +111,7 @@ export function decodeState(v: DataView, o: number): CarState | null {
     qx: v.getInt16(o + 20, true) / 32767, qy: v.getInt16(o + 22, true) / 32767, qz: v.getInt16(o + 24, true) / 32767, qw: v.getInt16(o + 26, true) / 32767,
     vx: v.getInt16(o + 28, true) / 100, vy: v.getInt16(o + 30, true) / 100, vz: v.getInt16(o + 32, true) / 100,
     steer: v.getInt8(o + 34) / 127, rpm: v.getUint8(o + 35) * 80, gear: v.getUint8(o + 37) - 1,
-    braking: !!(flags & 1), sliding: !!(flags & 2), throttle: !!(flags & 4),
+    braking: !!(flags & 1), sliding: !!(flags & 2), throttle: !!(flags & 4), done: !!(flags & 8),
     progress: v.getFloat32(o + 38, true),
   };
   return Number.isFinite(s.time + s.x + s.y + s.z + s.progress) ? s : null;

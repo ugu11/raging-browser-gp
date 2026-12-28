@@ -4,9 +4,11 @@ export class Pace {
   private when: number[] = [];
   progress = -Infinity;
   time = 0;
+  private done = false;
   /** `progress` in laps, `time` in seconds on a clock all cars share. */
-  add(progress: number, time: number) {
-    if (time < this.time) return;
+  add(progress: number, time: number, done = false) {
+    if (this.done || time < this.time) return;
+    this.done = done; // the clock stops at the finish
     this.progress = progress;
     this.time = time;
     // A reset puts a car back: what it drove beyond that point no longer counts.
@@ -30,6 +32,7 @@ export class Pace {
 /** Seconds `other` is behind `me`; negative when ahead. Null until both have been at the same place. */
 export function gapTo(me: Pace, other: Pace, laps: number): number | null {
   const end = laps || Infinity, a = Math.min(me.progress, end), b = Math.min(other.progress, end), at = Math.min(a, b);
+  if (!Number.isFinite(at)) return null; // one of them has not set off
   // Whoever is behind is there now, however long they have been standing; a finisher crossed the line when they did.
   const time = (p: Pace, own: number) => (own <= at && own < end ? p.time : p.passed(at));
   const mine = time(me, a), theirs = time(other, b);
@@ -44,3 +47,6 @@ export function gapText(me: Pace, other: Pace, laps: number): string {
   // By place, not by sign: a clock that is slightly off must not swap two cars side by side.
   return `${lead > 0 ? '−' : '+'}${Math.max(0, lead > 0 ? -g : g).toFixed(1)}`;
 }
+
+/** Against the clock whoever took less time to the same point is ahead, wherever the cars are on the road. */
+export const stageGapText = (gap: number | null) => (gap === null ? '' : `${gap < 0 ? '−' : '+'}${Math.abs(gap).toFixed(1)}`);

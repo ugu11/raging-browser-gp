@@ -73,17 +73,58 @@ describe('private lobbies', () => {
     expect(a.state.startAt).toBeNull();
     b.send({ t: 'gridded' });
     expect(a.state.startAt).toBeGreaterThan(0);
-    const s = { time: 5, x: 1.5, y: 2, z: -3, qx: 0, qy: 1, qz: 0, qw: 0, vx: 50, vy: 0, vz: -1, steer: 0.3, rpm: 4000, gear: -1, braking: true, sliding: false, throttle: true, progress: 0.5 };
+    const s = { time: 5, x: 1.5, y: 2, z: -3, qx: 0, qy: 1, qz: 0, qw: 0, vx: 50, vy: 0, vz: -1, steer: 0.3, rpm: 4000, gear: -1, braking: true, sliding: false, throttle: true, done: true, progress: 0.5 };
     b.binary(new Uint8Array(encodeState(s)));
     await wait(60);
     const got = decodeState(new DataView(a.frames[0]!.buffer), 1)!;
     expect(a.frames[0]![0]).toBe(1);
-    expect(got).toMatchObject({ x: 1.5, z: -3, vx: 50, rpm: 4000, gear: -1, braking: true, throttle: true, progress: 0.5 });
+    expect(got).toMatchObject({ x: 1.5, z: -3, vx: 50, rpm: 4000, gear: -1, braking: true, throttle: true, done: true, progress: 0.5 });
     expect(b.frames).toHaveLength(0);
     a.send({ t: 'lap', laps: 3, best: 60, total: 190, finished: true });
     await wait(90);
     expect(a.state.phase).toBe('results');
     expect(a.state.results.map((r) => r.time)).toEqual([190, null]);
+  });
+  it('keeps race types and their lengths within reason', () => {
+    const { a } = pair(), set = (s: object) => { a.send({ t: 'settings', settings: { ...a.state.settings, ...s } }); return a.state.settings; };
+    expect(a.state.settings).toMatchObject({ mode: 'laps', laps: 3 });
+    expect(set({ mode: 'endurance', minutes: 1440 })).toMatchObject({ mode: 'endurance', minutes: 1440, laps: 3 });
+    expect(set({ mode: 'rally' }).mode).toBe('rally');
+    expect(set({ mode: 'drag', minutes: 1e9 })).toMatchObject({ mode: 'laps', minutes: 20 });
+  });
+  const start = (mode: 'laps' | 'endurance' | 'rally') => {
+    const p = pair();
+    p.a.send({ t: 'settings', settings: { ...p.a.state.settings, mode } });
+    p.b.send({ t: 'ready', ready: true });
+    p.a.send({ t: 'start' });
+    return p;
+  };
+  it('ranks endurance by laps first, then by who finished them sooner', async () => {
+    const { a, b } = start('endurance');
+    b.send({ t: 'lap', laps: 9, best: 100, total: 1210, finished: true });
+    a.send({ t: 'lap', laps: 10, best: 100, total: 1290, finished: true });
+    expect(a.state.results.map((r) => [r.name, r.laps])).toEqual([['Ana', 10], ['Ana 2', 9]]);
+    const c = start('endurance');
+    c.a.send({ t: 'lap', laps: 5, best: 0.01, total: 0.05, finished: false }); // never gets round again
+    c.b.send({ t: 'lap', laps: 3, best: 0.01, total: 0.06, finished: true });
+    await wait(90);
+    expect(c.a.state.results.map((r) => [r.name, r.time])).toEqual([['Ana', null], ['Ana 2', 0.06]]);
+  });
+  it('waits in endurance for the lap everyone is on', async () => {
+    const { a, b } = start('endurance');
+    b.send({ t: 'lap', laps: 5, best: 0.1, total: 0.5, finished: true });
+    await wait(100); // longer than the usual wait, shorter than one and a half laps
+    expect(a.state.phase).toBe('race');
+    await wait(90);
+    expect(a.state.phase).toBe('results');
+  });
+  it('ranks a rally stage by time and waits for those who set off later', async () => {
+    const { a, b } = start('rally');
+    a.send({ t: 'lap', laps: 1, best: 200, total: 200, finished: true });
+    await wait(150);
+    expect(a.state.phase).toBe('race');
+    b.send({ t: 'lap', laps: 1, best: 190, total: 190, finished: true });
+    expect(a.state.results.map((r) => r.time)).toEqual([190, 200]);
   });
   it('ignores malformed input', () => {
     const { a } = pair();

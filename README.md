@@ -70,6 +70,8 @@ Touch screens get a joystick for steering and buttons for throttle, brake and ha
 
 Cars drive differently from each other. Weight shifts as you brake, accelerate and turn: brake in a straight line, lift to tighten the line, and go easy on the throttle out of slow corners in a powerful rear-driven car.
 
+The driven wheels matter too. On full throttle out of a corner **front-wheel drive** pushes wide, **rear-wheel drive** steps out a little and comes back by itself, and **all-wheel drive** just pulls. With a trigger or pedal a powerful rear-driven car slides further than with keys, which only know full throttle.
+
 Every car belongs to one of five types, which decide its character wherever the mod does not say:
 
 - **Road cars** lean, let go gently and have next to no downforce.
@@ -78,17 +80,19 @@ Every car belongs to one of five types, which decide its character wherever the 
 - **Prototypes** are lighter, turn in quicker and corner much harder the faster they go.
 - **Formula cars** react quickest, hardly lean, and are glued to the road at speed.
 
+The type also sets how hard the brakes bite, how much the engine slows the car when you lift, and how long a gear change takes: a formula car stops from 100 km/h in about half the distance of a road car. ABS always helps.
+
 Within a type, a heavier car feels lazier and gains less from its wings. The type comes from the mod's tags, class and name, and otherwise from weight and power. If it is wrong, change it on the [admin page](#for-everyone-from-the-admin-page).
 
 The **handbrake** locks the rear wheels and takes the drive off them. Steer and tap it to swing the tail out, let go and the car gathers itself up; hold both from about 60 km/h and it comes right round. Without steering it stops the car in a straight line, but slowly.
 
 Gravel, dirt and grass that a mod marks as part of the track, such as the road of a rally stage, let you drive at speed on about half the grip of tarmac. Many mods list them as nearly as grippy as tarmac, so the game takes the mod's figure only as a hint of how slippery they are. Beside the track they slow you down a lot.
 
-On such **loose roads** the tyres let go later and more gently, so the car keeps steering while it slides. Start a slide with the handbrake, or by staying on the throttle while you steer, then keep both the throttle and the steering pressed to hold it at 15 to 35 degrees. Tap the steering for less angle. Let go of the keys, or steer the other way, and the car straightens up. Front-wheel drive needs the handbrake and pulls itself straight again after a moment.
+On such **loose roads** the tyres let go later and more gently, so the car keeps steering while it slides. Start a slide with the handbrake, or by staying on the throttle while you steer, then keep both the throttle and the steering pressed to hold it at 15 to 35 degrees. Tap the steering for less angle. Let go of the keys, or steer the other way, and the car straightens up. Front-wheel drive needs the handbrake and pulls itself straight again after a moment. **With a racing wheel** the car leaves countersteering to you: stay on the throttle and steer against the slide to hold it, and lift to end it.
 
 The **racing line** runs along the road ahead: green means your speed is fine, amber lift, red brake. The speeds suit your car and the surface the line runs over. It uses the track's own AI line where that is a real racing line, and works one out where it is not. Switch it off with L or in Settings.
 
-Follow another car closely and its **slipstream** cuts your drag, so you gain on the straights. In corners the same disturbed air costs downforce, mostly at the front of race cars. Turbo engines take a moment to build boost. Tyres do not wear.
+Follow another car closely and its **slipstream** cuts your drag, so you gain on the straights. In corners the same disturbed air costs downforce, mostly at the front of race cars. Turbo engines take a moment to build boost, big ones longer. Tyres do not wear.
 
 In laps and endurance races the board shows the gap to every driver in seconds: − is ahead of you, + is behind.
 
@@ -162,7 +166,7 @@ What is read from a mod:
 | --- | --- |
 | Models | KN5 versions 4 to 6, with DDS, PNG and JPG textures |
 | Tracks | Layouts (`models_*.ini`), surfaces (including which count as track), grid slots, timing gates, the AI line for laps and the minimap |
-| Cars | Liveries, wheels, and power curve, weight, top speed and class from `ui_car.json`. From an unpacked `data` folder also gear ratios, drive layout, tyre grip, weight balance and centre of gravity. The engine type (cylinders, layout, turbo) comes from its text and `engine.ini`, and shapes its sound |
+| Cars | Liveries, wheels, and power curve, weight, top speed and class from `ui_car.json`. From an unpacked `data` folder also gear ratios, shift time, drive layout and split, tyre grip, weight balance, centre of gravity, brake balance, engine braking and turbo pressure, all kept within what suits the type of car. The engine type (cylinders, layout, turbo) comes from its text and `engine.ini`, and shapes its sound |
 
 As in Assetto Corsa, only track meshes whose name starts with a digit can be hit.
 

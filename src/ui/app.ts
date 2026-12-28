@@ -244,7 +244,7 @@ export class App {
       this.showroom.show(false);
       this.session = make(ready);
       this.session.setSensitivity(this.saved.sensitivity);
-      this.stage.renderer.compile(this.stage.scene, this.stage.camera);
+      this.stage.compile();
       return true;
     } catch (e) {
       this.showroom.show(true);

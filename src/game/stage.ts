@@ -1,16 +1,27 @@
 import * as THREE from 'three';
 import { gpuSupport, type GpuSupport, type TextureLimits } from '../ac/materials.ts';
+import { PostChain } from './post.ts';
 import { CarView } from './view.ts';
 
 export type Quality = 'low' | 'medium' | 'high';
-interface Preset { pixelRatio: number; shadows: number; texture: number; anisotropy: number; far: number }
+interface Preset { pixelRatio: number; shadows: number; texture: number; anisotropy: number; far: number; shading: 0 | 1 | 2 }
 const PRESETS: Record<Quality, Preset> = {
-  low: { pixelRatio: 1, shadows: 0, texture: 512, anisotropy: 2, far: 1500 },
-  medium: { pixelRatio: 1.5, shadows: 1024, texture: 1024, anisotropy: 4, far: 3000 },
-  high: { pixelRatio: 2, shadows: 2048, texture: 2048, anisotropy: 8, far: 5000 },
+  low: { pixelRatio: 1, shadows: 0, texture: 512, anisotropy: 2, far: 1500, shading: 0 },
+  medium: { pixelRatio: 1.5, shadows: 1024, texture: 1024, anisotropy: 4, far: 3000, shading: 1 },
+  high: { pixelRatio: 2, shadows: 2048, texture: 2048, anisotropy: 8, far: 5000, shading: 2 },
 };
 const HORIZON = 0xc9d6dc;
 const SUN = new THREE.Vector3(0.45, 0.72, 0.35).normalize();
+
+const v3 = (v: THREE.Vector3) => `vec3(${v.toArray().map((x) => x.toFixed(4)).join(', ')})`;
+/** Light scattered around the sun. The sky and the haze share it, so distant hills melt into the right colour. */
+const GLOW = `vec3 sunGlow(vec3 dir) { float s = max(dot(dir, ${v3(SUN)}), 0.0); return vec3(1.0, 0.85, 0.6) * (pow(s, 14.0) * 0.22 + pow(s, 3.0) * 0.07); }`;
+Object.assign(THREE.ShaderChunk, {
+  fog_pars_vertex: THREE.ShaderChunk.fog_pars_vertex.replace('varying float vFogDepth;', 'varying float vFogDepth; varying vec3 vFogDir;'),
+  fog_vertex: THREE.ShaderChunk.fog_vertex.replace('vFogDepth = - mvPosition.z;', 'vFogDepth = - mvPosition.z; vFogDir = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;'),
+  fog_pars_fragment: THREE.ShaderChunk.fog_pars_fragment.replace('varying float vFogDepth;', `varying float vFogDepth; varying vec3 vFogDir;\n${GLOW}`),
+  fog_fragment: THREE.ShaderChunk.fog_fragment.replace('mix( gl_FragColor.rgb, fogColor, fogFactor )', 'mix( gl_FragColor.rgb, fogColor + sunGlow(normalize(vFogDir)), fogFactor )'),
+});
 
 /** Owns the renderer, sky, lights and the frame-rate governor. */
 export class Stage {
@@ -20,7 +31,12 @@ export class Stage {
   readonly gpu: GpuSupport;
   quality: Quality;
   private sun = new THREE.DirectionalLight(0xfff1dc, 3);
-  private sky: THREE.Mesh;
+  private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
+  private post: PostChain | null = null;
+  private postOn = true;
+  private calm = matchMedia('(prefers-reduced-motion: reduce)');
+  private lastEye = new THREE.Vector3();
+  private rush = 0;
   private scale = 1;
   private slow = 0;
   private fast = 0;
@@ -36,10 +52,30 @@ export class Stage {
     this.gpu = gpuSupport(this.renderer.getContext());
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
-      uniforms: { sun: { value: SUN }, low: { value: new THREE.Color(HORIZON) }, high: { value: new THREE.Color(0x3f78b8) } },
+      defines: { CLOUDS: 1 },
+      uniforms: { time: { value: 0 }, sun: { value: SUN }, low: { value: new THREE.Color(HORIZON) }, high: { value: new THREE.Color(0x3f78b8) } },
       vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * vec4(mat3(modelViewMatrix) * position, 1.0); }',
-      fragmentShader: `varying vec3 d; uniform vec3 sun, low, high; void main() { vec3 n = normalize(d); float s = max(dot(n, sun), 0.0);
-        gl_FragColor = vec4(mix(low, high, pow(max(n.y, 0.0), 0.55)) + vec3(1.0, 0.85, 0.6) * (pow(s, 900.0) * 6.0 + pow(s, 14.0) * 0.22), 1.0);
+      fragmentShader: `varying vec3 d; uniform vec3 sun, low, high; uniform float time;
+      ${GLOW}
+      float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+      float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+      float clouds(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.5; } return v; }
+      void main() { vec3 n = normalize(d); float s = max(dot(n, sun), 0.0);
+        vec3 c = mix(low, high, pow(max(n.y, 0.0), 0.55));
+        float clear = 1.0;
+        #if CLOUDS
+        if (n.y > 0.01) {
+          vec2 q = n.xz / (n.y + 0.12) * 1.1 + time * vec2(0.004, 0.0025);
+          float thick = smoothstep(0.46, 0.78, clouds(q)), lit = clouds(q + sun.xz * 0.22);
+          float shown = thick * smoothstep(0.01, 0.2, n.y);
+          // Edges towards the sun are bright, the thick undersides grey.
+          vec3 cloud = mix(vec3(1.02, 1.0, 0.97), vec3(0.62, 0.67, 0.74), clamp(thick * lit * 1.5 - 0.15, 0.0, 1.0)) + vec3(1.0, 0.85, 0.6) * pow(s, 6.0) * 0.35;
+          c = mix(c, cloud, shown * 0.85);
+          clear = 1.0 - shown * 0.9;
+        }
+        #endif
+        gl_FragColor = vec4(c + sunGlow(n) + vec3(1.0, 0.85, 0.6) * pow(s, 900.0) * 6.0 * clear, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -60,7 +96,7 @@ export class Stage {
   }
   get limits(): TextureLimits {
     const p = PRESETS[this.quality];
-    return { maxSize: p.texture, anisotropy: Math.min(p.anisotropy, this.renderer.capabilities.getMaxAnisotropy()) };
+    return { maxSize: p.texture, anisotropy: Math.min(p.anisotropy, this.renderer.capabilities.getMaxAnisotropy()), shading: p.shading };
   }
   setQuality(q: Quality) {
     this.quality = q;
@@ -69,6 +105,10 @@ export class Stage {
     (this.scene.fog as THREE.Fog).near = p.far * 0.12;
     (this.scene.fog as THREE.Fog).far = p.far * 0.95;
     CarView.blobs = !p.shadows;
+    this.sky.material.defines.CLOUDS = p.shading ? 1 : 0;
+    this.post?.dispose();
+    this.post = p.shading === 2 && this.renderer.extensions.has('EXT_color_buffer_float') ? new PostChain() : null;
+    this.postOn = true;
     this.renderer.shadowMap.enabled = this.sun.castShadow = p.shadows > 0;
     if (p.shadows) {
       s.mapSize.set(p.shadows, p.shadows);
@@ -93,13 +133,23 @@ export class Stage {
     if (this.slow > 0.8 && this.scale > 0.45) {
       this.scale = Math.max(0.45, this.scale - (this.frame > 1 / 35 ? 0.2 : 0.1));
       this.slow = 0;
+      // Effects go before the picture gets really coarse.
+      if (this.scale < 0.75) this.postOn = false;
       this.holdUntil = now + 20_000;
     } else if (this.fast > 4 && now > this.holdUntil && this.scale < 1) {
       this.scale = Math.min(1, this.scale + 0.1);
       this.fast = 0;
+      if (this.scale === 1) this.postOn = true;
     }
   }
   get fps() { return Math.round(1 / this.frame); }
+
+  /** Builds the shaders for everything in the scene now, so that the first frames do not stutter. */
+  compile() {
+    this.renderer.setRenderTarget(this.post && this.postOn ? this.post.target : null);
+    this.renderer.compile(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+  }
 
   render(dt: number, focus: THREE.Vector3) {
     this.govern(dt, performance.now());
@@ -108,6 +158,7 @@ export class Stage {
     if (w !== this.size.w || h !== this.size.h) {
       this.size = { w, h };
       this.renderer.setSize(w, h, false);
+      this.post?.setSize(w, h);
       this.camera.aspect = w / h;
     }
     this.camera.updateProjectionMatrix();
@@ -115,6 +166,12 @@ export class Stage {
     const texel = 110 / (PRESETS[this.quality].shadows || 1024);
     this.sun.target.position.set(Math.round(focus.x / texel) * texel, Math.round(focus.y / texel) * texel, Math.round(focus.z / texel) * texel);
     this.sun.position.copy(this.sun.target.position).addScaledVector(SUN, 200);
-    this.renderer.render(this.scene, this.camera);
+    this.sky.material.uniforms.time!.value += dt;
+    // Camera speed, ignoring jumps such as a reset to the track.
+    const speed = dt > 0 ? this.lastEye.distanceTo(this.camera.position) / dt : 0;
+    this.lastEye.copy(this.camera.position);
+    if (speed < 160) this.rush += (THREE.MathUtils.smoothstep(speed, 28, 85) - this.rush) * Math.min(1, dt * 4);
+    if (this.post && this.postOn) this.post.render(this.renderer, this.scene, this.camera, this.calm.matches ? 0 : this.rush);
+    else this.renderer.render(this.scene, this.camera);
   }
 }

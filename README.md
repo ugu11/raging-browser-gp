@@ -87,6 +87,16 @@ What is read from a mod:
 
 Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_car.json` are used instead), FMOD sound (engine sound is synthesised), animations, and Custom Shaders Patch extras. Normal maps are ignored to keep things fast.
 
+## Graphics
+
+| Setting | |
+| --- | --- |
+| Low | Plain lighting, for weak graphics chips |
+| Medium | Shadows, clouds, sky reflections, asphalt that catches the sun |
+| High | Adds lacquered paint, road texture relief, glow, and blurred edges at speed |
+
+If the frame rate drops, the game first lowers the resolution and then switches off the glow and blur. The blur also stays off when the system asks for reduced motion.
+
 ## Settings
 
 Environment variables for the server. `npm start` also reads them from a `.env` file: copy `.env.example` to get going.

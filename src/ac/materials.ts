@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { decodeBlocks, isDds, parseDds, type Dds } from './dds.ts';
 import type { Kn5, Kn5Material } from './kn5.ts';
 
-export interface TextureLimits { maxSize: number; anisotropy: number }
+/** `shading`: 0 plain, 1 surfaces react to light and surroundings, 2 adds the costly parts. */
+export interface TextureLimits { maxSize: number; anisotropy: number; shading?: 0 | 1 | 2 }
 type Loader = (name: string) => Promise<Uint8Array | undefined>;
 
 const GPU_FORMATS = {
@@ -46,7 +47,7 @@ export class TextureBank {
   private cache = new Map<string, Promise<THREE.Texture | null>>();
   private load: Loader;
   private gpu: GpuSupport;
-  private limits: TextureLimits;
+  readonly limits: TextureLimits;
   constructor(load: Loader, gpu: GpuSupport, limits: TextureLimits) {
     this.load = load; this.gpu = gpu; this.limits = limits;
   }
@@ -102,6 +103,25 @@ function patch(mat: THREE.Material, uniforms: Record<string, unknown>, decl: str
   mat.customProgramCacheKey = () => key;
 }
 
+/** Runs on top of any earlier patch: broad patches of lighter and darker ground, so tiled textures stop showing their grid. */
+function weather(mat: THREE.Material, strength: number) {
+  const before = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (shader, renderer) => {
+    before.call(mat, shader, renderer);
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec2 vGround;
+      float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+      float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      diffuseColor.rgb *= 1.0 + ${strength.toFixed(2)} * (gNoise(vGround * 0.035) + gNoise(vGround * 0.13) * 0.6 + gNoise(vGround * 0.6) * 0.3 - 0.95);`);
+  };
+  mat.customProgramCacheKey = () => `${key}|weather${strength}`;
+}
+const PAVED = /asph|tarmac|road|track|concrete|pit_?lane|runoff/i, GREEN = /grass|terrain|ground|field|sand|gravel|dirt/i;
+
 export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, use: 'track' | 'car', transparentMesh: boolean): Promise<THREE.Material> {
   const src = kn5.materials[index];
   if (!src) return new THREE.MeshLambertMaterial({ color: 0x888888 });
@@ -117,11 +137,20 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
     polygonOffset: blend, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   };
   let mat: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
-  if (use === 'track') mat = new THREE.MeshLambertMaterial(common);
-  else {
+  const shading = bank.limits.shading ?? 0, ground = !cutout && !blend && map ? `${src.name} ${s.txDiffuse}` : '';
+  const paved = use === 'track' && PAVED.test(ground) && !GREEN.test(ground);
+  if (use === 'track' && !(paved && shading)) mat = new THREE.MeshLambertMaterial(common);
+  else if (use === 'track') {
+    // Asphalt: dull from above, but it catches the sun and the sky at the low angles a driver sees.
+    mat = new THREE.MeshStandardMaterial({ ...common, roughness: 0.66, metalness: 0, bumpMap: shading === 2 ? map : null, bumpScale: 1.6 });
+    mat.color.multiplyScalar(0.72);
+  } else {
     const shiny = THREE.MathUtils.clamp(p.fresnelMaxLevel ?? (/reflection|multimap|windscreen/i.test(src.shader) ? 0.4 : 0), 0, 1);
     const gloss = THREE.MathUtils.clamp((p.ksSpecularEXP ?? 10) / 250, 0, 1);
-    mat = new THREE.MeshStandardMaterial({ ...common, roughness: THREE.MathUtils.clamp(0.85 - shiny * 0.6 - gloss * 0.25, 0.08, 0.95), metalness: shiny > 0.8 ? 0.6 : shiny * 0.25 });
+    const surface = { ...common, roughness: THREE.MathUtils.clamp(0.85 - shiny * 0.6 - gloss * 0.25, 0.08, 0.95), metalness: shiny > 0.8 ? 0.6 : shiny * 0.25 };
+    // Paint is a coloured layer under clear lacquer, which gives it the sharp second reflection.
+    const lacquer = shading === 2 && !blend && !cutout && shiny >= 0.2 && shiny <= 0.8;
+    mat = lacquer ? new THREE.MeshPhysicalMaterial({ ...surface, roughness: Math.max(0.35, surface.roughness), clearcoat: 0.6, clearcoatRoughness: 0.06 }) : new THREE.MeshStandardMaterial(surface);
   }
 
   if (/multilayer/i.test(src.shader) && s.txMask) {
@@ -145,5 +174,6 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
       // Undo the alpha test/blend side of the diffuse alpha: in AC it masks where the detail (usually paint) shows.
       `{ float a = texture2D(map, vMapUv).a; diffuseColor.rgb *= pow(mix(texture2D(txDetail, vMapUv * detailMult).rgb, vec3(1.0), a), vec3(2.2)); }`, 'detail');
   }
+  if (use === 'track' && shading && (paved || GREEN.test(ground))) weather(mat, paved ? 0.16 : 0.34);
   return mat;
 }

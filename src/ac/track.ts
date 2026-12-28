@@ -30,14 +30,16 @@ const PHYSICAL = /^\d+/;
 
 export const breathe = () => new Promise<void>((r) => setTimeout(r));
 
+/** Drag of loose ground that is part of the track: a stage road, not a trap. */
+const LOOSE_ROAD = 0.03;
+
 const DEFAULTS: [string, Surface][] = [
   ['KERB', { kind: 'kerb', grip: 0.95, drag: 0 }], ['GRASS', { kind: 'grass', grip: 0.6, drag: 0.25 }],
   ['SAND', { kind: 'sand', grip: 0.55, drag: 0.9 }], ['GRAVEL', { kind: 'sand', grip: 0.55, drag: 0.9 }],
+  // Nobody builds traps of these: they are roads, or the earth beside one. Before ROAD, for keys such as DIRTROAD.
+  ['DIRT', { kind: 'sand', grip: 0.75, drag: LOOSE_ROAD }], ['MUD', { kind: 'sand', grip: 0.6, drag: LOOSE_ROAD }],
   ['ROAD', { kind: 'road', grip: 1, drag: 0 }], ['PIT', { kind: 'road', grip: 1, drag: 0 }],
 ];
-
-/** Drag of loose ground that is part of the track: a stage road, not a trap. */
-const LOOSE_ROAD = 0.03;
 
 /** Maps a mesh name such as "01GRASS_east" to a surface, preferring the track's own surfaces.ini. */
 export function surfaceTable(ini: Ini) {

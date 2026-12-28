@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Collider, GroundHit } from '../ac/collider.ts';
 import type { Spline } from '../ac/spline.ts';
-import { holdAt } from './physics.ts';
+import { gripOn, holdAt, isLoose } from './physics.ts';
 
 /** What the car the line is drawn for can do. */
 export interface Ability { grip: number; downforce: number; topSpeed: number }
@@ -10,6 +10,8 @@ export interface Path { x: Float32Array; y: Float32Array; z: Float32Array; at: F
 const STEP = 3, MARGIN = 1.4;
 /** Of its full grip, how much the line asks of a car in corners and under braking. Leaves some for whoever is on keys. */
 const CORNERING = 0.8, BRAKING = 0.72;
+/** And how much of that where the ground is loose: cars take longer to turn in there and run wide. */
+const LOOSE = 0.75;
 
 /** A line that keeps to the middle of the road is a map of the track, not the way to drive it. */
 function centred({ line }: Spline) {
@@ -19,8 +21,13 @@ function centred({ line }: Spline) {
   return off / line.x.length < 0.04;
 }
 
-/** The way to drive a track: the mod's own racing line, or one worked out between the edges if it only has a centre line. */
-export function racingPath(spline: Spline, car: Ability): Path {
+const down = new THREE.Vector3(0, -1, 0), from = new THREE.Vector3();
+const groundHit = (): GroundHit => ({ distance: 0, point: new THREE.Vector3(), normal: new THREE.Vector3(), surface: { kind: 'road', grip: 1, drag: 0 } });
+/** Finds the ground at a point of the line. */
+const under = (collider: Collider, at: THREE.Vector3, hit: GroundHit) => collider.cast(from.set(at.x, at.y + 1.5, at.z), down, 5, hit) && hit.normal.y > 0.35;
+
+/** The way to drive a track: the mod's own racing line, or one worked out between the edges if it only has a centre line. With a collider, speeds suit the ground it runs over. */
+export function racingPath(spline: Spline, car: Ability, collider?: Collider): Path {
   const { closed, length } = spline, n = Math.max(5, Math.round(length / STEP / 32)) * 32, gap = length / (closed ? n : n - 1);
   const x = new Float32Array(n), y = new Float32Array(n), z = new Float32Array(n), at = new Float32Array(n), limit = new Float32Array(n);
   const pts = Array.from({ length: n }, (_, i) => spline.sample(i * gap));
@@ -52,6 +59,10 @@ export function racingPath(spline: Spline, car: Ability): Path {
     }
     x.set(X); z.set(Z);
   }
+  const ground = new Float32Array(n).fill(1), share = new Float32Array(n), hit = groundHit(), o = new THREE.Vector3();
+  if (collider) for (let i = 0; i < n; i++) if (under(collider, o.set(x[i]!, y[i]!, z[i]!), hit)) ground[i] = gripOn(hit.surface, car.grip) * (isLoose(hit.surface) ? LOOSE : 1);
+  // Where the surface changes, the slippery side counts a little earlier and later: the car is as long as a step.
+  for (let i = 0; i < n; i++) share[i] = Math.min(ground[wrap(i - 1)]!, ground[i]!, ground[wrap(i + 1)]!);
   const w = Math.max(1, Math.round(9 / gap)), bends = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const a = wrap(i - w), b = wrap(i + w), ux = x[i]! - x[a]!, uz = z[i]! - z[a]!, vx = x[b]! - x[i]!, vz = z[b]! - z[i]!;
@@ -59,8 +70,8 @@ export function racingPath(spline: Spline, car: Ability): Path {
     bends[i] = bend;
     // Halves the range until it finds the speed at which the corner takes all the car should give.
     let lo = 0, hi = car.topSpeed * 1.1;
-    if (bend * hi * hi <= CORNERING * holdAt(car, hi)) lo = hi;
-    else for (let k = 0; k < 14; k++) { const v = (lo + hi) / 2; if (bend * v * v <= CORNERING * holdAt(car, v)) lo = v; else hi = v; }
+    if (bend * hi * hi <= CORNERING * holdAt(car, hi, share[i]!)) lo = hi;
+    else for (let k = 0; k < 14; k++) { const v = (lo + hi) / 2; if (bend * v * v <= CORNERING * holdAt(car, v, share[i]!)) lo = v; else hi = v; }
     limit[i] = lo;
   }
   // Backwards: arrive at each corner already slow enough. Twice round, so that a loop meets itself.
@@ -68,7 +79,7 @@ export function racingPath(spline: Spline, car: Ability): Path {
     const i = k % n;
     if (!closed && i === n - 1) continue;
     // Tyres that are busy turning have less left to slow down with.
-    const v = limit[wrap(i + 1)]!, hold = holdAt(car, v), stop = BRAKING * hold * Math.sqrt(Math.max(0.1, 1 - ((bends[i]! * v * v) / hold) ** 2));
+    const v = limit[wrap(i + 1)]!, hold = holdAt(car, v, share[i]!), stop = BRAKING * hold * Math.sqrt(Math.max(0.1, 1 - ((bends[i]! * v * v) / hold) ** 2));
     limit[i] = Math.min(limit[i]!, Math.sqrt(v * v + 2 * stop * gap));
   }
   return { x, y, z, at, limit, closed, length };
@@ -79,15 +90,14 @@ export class RacingLine {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   readonly path: Path;
   constructor(spline: Spline, collider: Collider, car: Ability) {
-    const p = (this.path = racingPath(spline, car)), n = p.x.length, rows = p.closed ? n + 1 : n, wrap = (i: number) => (p.closed ? (i + n) % n : Math.min(n - 1, Math.max(0, i)));
+    const p = (this.path = racingPath(spline, car, collider)), n = p.x.length, rows = p.closed ? n + 1 : n, wrap = (i: number) => (p.closed ? (i + n) % n : Math.min(n - 1, Math.max(0, i)));
     const pos = new Float32Array(rows * 6), info = new Float32Array(rows * 6), idx: number[] = [];
-    const hit: GroundHit = { distance: 0, point: new THREE.Vector3(), normal: new THREE.Vector3(), surface: { kind: 'road', grip: 1, drag: 0 } };
-    const down = new THREE.Vector3(0, -1, 0), o = new THREE.Vector3(), way = new THREE.Vector3(), left = new THREE.Vector3();
+    const hit = groundHit(), o = new THREE.Vector3(), way = new THREE.Vector3(), left = new THREE.Vector3();
     for (let r = 0; r < rows; r++) {
       const i = wrap(r), a = wrap(i - 1), b = wrap(i + 1);
       way.set(p.x[b]! - p.x[a]!, p.y[b]! - p.y[a]!, p.z[b]! - p.z[a]!);
-      const ground = collider.cast(o.set(p.x[i]!, p.y[i]! + 1.5, p.z[i]!), down, 5, hit) && hit.normal.y > 0.35;
-      if (ground) o.copy(hit.point); else o.y -= 1.5;
+      const ground = under(collider, o.set(p.x[i]!, p.y[i]!, p.z[i]!), hit);
+      if (ground) o.copy(hit.point);
       left.crossVectors(ground ? hit.normal : THREE.Object3D.DEFAULT_UP, way).normalize().multiplyScalar(0.3);
       for (const s of [1, -1]) {
         const k = (r * 2 + (s < 0 ? 1 : 0)) * 3;

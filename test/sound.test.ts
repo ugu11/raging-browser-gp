@@ -215,6 +215,12 @@ describe('tyre sound', () => {
     expect(m.kerbPan).toBeLessThan(0);
     expect(tyreMix(state(0), 60).kerbHz).toBeCloseTo(2 * tyreMix(state(0), 30).kerbHz);
   });
+  it('crunches louder, and never squeals, in a slide on loose ground', () => {
+    const under = [on('sand'), on('sand'), on('sand'), on('sand')], [rolling, sliding] = [0, 0.4].map((a) => tyreMix(state(a, { under }), 20));
+    expect(sliding!.gravel).toBeGreaterThan(rolling!.gravel * 1.3);
+    expect(sliding!.gravel).toBeLessThanOrEqual(1.6);
+    expect(total(state(0.4, { under }))).toBe(0);
+  });
   it('chirps on wheelspin, even from a standstill', () => {
     const s = state(0, { slips: [0, 0, 0.8, 0.8], wheelspin: 0.8 }), [f, r] = tyreMix(s, 1).axles;
     expect(r.squeal).toBeGreaterThan(0.2);

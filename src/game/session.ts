@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { encodeState, RALLY_GAP, SEND_HZ, type CarState, type Format } from '../../shared/protocol.ts';
 import type { CarModel } from '../ac/car.ts';
+import type { Surface } from '../ac/collider.ts';
 import type { Spawn, Track } from '../ac/track.ts';
 import { airAround, type Air } from './air.ts';
 import { CAMERAS, CameraRig } from './camera.ts';
@@ -35,6 +36,9 @@ export interface OnlineLink {
 }
 const COAST: Controls = { throttle: 0, brake: 0.35, steer: 0, handbrake: false };
 const across = new THREE.Vector3(), contact = new THREE.Vector3(), noseOf = new THREE.Vector3();
+
+/** Ground that rubber squeals and leaves marks on. */
+const hard = (s: Surface | null) => s?.kind === 'road' || s?.kind === 'kerb';
 
 /** Best lap first, then those without one in road order. */
 const quick = (best: number | null | undefined, progress: number) => (best == null ? progress - 1e6 : -best);
@@ -228,7 +232,7 @@ export class RaceSession {
     if (link && this.sendTimer >= 1 / SEND_HZ) {
       this.sendTimer %= 1 / SEND_HZ;
       const p = car.position, q = car.rotation, v = car.velocity;
-      link.sendState(encodeState({ time: now - this.accumulator * 1000, x: p.x, y: p.y, z: p.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, vx: v.x, vy: v.y, vz: v.z, steer: car.steerAngle, rpm: car.rpm, gear: car.gear, braking: car.braking, sliding: car.sliding > 0.4, throttle: car.throttle > 0, done: tracker.finished, progress: tracker.progress }));
+      link.sendState(encodeState({ time: now - this.accumulator * 1000, x: p.x, y: p.y, z: p.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, vx: v.x, vy: v.y, vz: v.z, steer: car.steerAngle, rpm: car.rpm, gear: car.gear, braking: car.braking, sliding: car.sliding > 0.4 && car.under.some(hard), throttle: car.throttle > 0, done: tracker.finished, progress: tracker.progress }));
     }
     if ((this.lodTimer += dt) > 0.25) { this.lodTimer = 0; track.updateLods(this.stage.camera.position); }
 
@@ -265,7 +269,7 @@ export class RaceSession {
   }
 
   private effects(speed: number) {
-    const { car, sound } = this, loose = car.surface.kind === 'grass' || car.surface.kind === 'sand';
+    const { car, sound } = this;
     sound.engine('me', this.me.model, { rpm: car.rpm, throttle: car.throttle, gear: car.gear, speed, level: 0.8, far: 0, pan: 0, doppler: 1, sliding: false });
     sound.tyres(car, car.velocity.length());
     sound.scrape(car.scrape);
@@ -274,7 +278,8 @@ export class RaceSession {
     across.set(1, 0, 0).applyQuaternion(this.rot);
     for (const i of [0, 1, 2, 3]) {
       contact.copy(car.shape.contacts[i]!).applyQuaternion(this.rot).add(this.pos);
-      this.skids.mark(i, car.slips[i]! > 0.4 && !loose && car.gaps[i]! < 0.08 && Math.abs(speed) > 1, contact, across);
+      // Rubber only stays on hard ground, whatever the other wheels are on.
+      this.skids.mark(i, car.slips[i]! > 0.4 && hard(car.under[i]!) && car.gaps[i]! < 0.08 && Math.abs(speed) > 1, contact, across);
     }
     const cam = this.stage.camera;
     cam.getWorldDirection(noseOf);

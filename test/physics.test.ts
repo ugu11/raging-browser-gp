@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { Collider } from '../src/ac/collider.ts';
+import { Collider, type Surface } from '../src/ac/collider.ts';
 import type { CarSpecs } from '../src/ac/pack.ts';
 import { surfaceTable } from '../src/ac/track.ts';
 import { parseIni } from '../src/ac/text.ts';
+import { gripOn, STEP } from '../src/game/physics.ts';
 import { CARS, flat, launch, slideOf, spawn, until } from './bench.ts';
 
 const DEG = 180 / Math.PI;
@@ -260,5 +261,192 @@ describe('loose surfaces', () => {
     launch(c, 100 / 3.6);
     until(c, {}, () => false, 2);
     expect(c.forwardSpeed * 3.6).toBeLessThan(kmh);
+  });
+});
+
+const sporty = { mass: 1350, power: 230e3, topSpeed: 70, drive: 'RWD', gears: 6, maxRpm: 7500, class: 'sports' } as const satisfies CarSpecs;
+const yaris: CarSpecs = { ...rally, class: 'sports' };
+const hotHatch: CarSpecs = { ...sporty, mass: 1250, power: 180e3, drive: 'FWD' };
+const stage = (grip: number) => flat({ kind: 'sand', grip, drag: 0.03, valid: true });
+/** Degrees the tail hangs out in a left turn. */
+const out = (c: ReturnType<typeof spawn>) => -slideOf(c) * DEG;
+const kmh = (c: ReturnType<typeof spawn>) => c.velocity.length() * 3.6;
+
+describe('grip on a loose road', () => {
+  it.each([['AWD', yaris], ['RWD', sporty], ['FWD', hotHatch]] as const)('is far below tarmac, whatever the mod says, %s', (_, specs) => {
+    const brake = (ground = flat()) => { const c = spawn(specs, ground); launch(c, 80 / 3.6); const z = c.position.z; until(c, { brake: 1 }, () => c.forwardSpeed < 0.3, 15); return (80 / 3.6) ** 2 / 2 / 9.81 / (c.position.z - z); };
+    const to100 = (ground = flat()) => { const c = spawn(specs, ground); return until(c, { throttle: 1 }, () => c.forwardSpeed > 27.78); };
+    const [soft, usual, best] = [0.6, 0.8, 1].map((g) => brake(stage(g)));
+    expect(soft).toBeGreaterThan(0.45);
+    expect(usual).toBeGreaterThan(soft! + 0.02); // but a mod can still tell mud from hard gravel
+    expect(best).toBeGreaterThan(usual! + 0.02);
+    expect(best).toBeLessThan(0.78);
+    expect(to100(stage(1))).toBeGreaterThan(to100() * 1.12);
+    expect(to100(stage(0.8))).toBeGreaterThan(to100() * 1.25);
+  });
+  it('is no better on slicks', () => {
+    const turn = (specs: CarSpecs) => { const c = spawn(specs, stage(0.8)); launch(c, 60 / 3.6); let g = 0; until(c, { steer: 1 }, () => false, 1.5, () => { g = (Math.abs(c.yawRate) * c.velocity.length()) / 9.81; }); return g; };
+    expect(turn({ ...gt, class: 'gt' })).toBeLessThan(turn(yaris) * 1.25);
+  });
+  it('leaves run-off beside a track as slippery as the mod says', () => {
+    expect(gripOn({ kind: 'grass', grip: 0.5, drag: 0.25 }, 1.55)).toBe(0.5);
+    expect(gripOn({ kind: 'sand', grip: 0.55, drag: 0.9, valid: false }, 1.2)).toBe(0.55);
+    expect(gripOn({ kind: 'grass', grip: 1, drag: 0.25, valid: false }, 1.2)).toBeLessThan(0.65);
+    expect(gripOn({ kind: 'road', grip: 0.9, drag: 0 }, 1.2)).toBe(0.9);
+  });
+});
+
+describe.each([['AWD', yaris], ['RWD', sporty]] as const)('slides on gravel, %s', (_, specs) => {
+  const on = (v: number) => { const c = spawn(specs, stage(0.8)); launch(c, v / 3.6); return c; };
+  const flick = (c: ReturnType<typeof spawn>) => { until(c, { steer: 1 }, () => false, 0.2); until(c, { steer: 1, handbrake: true, throttle: 1 }, () => false, 0.4); };
+
+  it.each([60, 90, 120])('are held with throttle and steering after the handbrake, from %d km/h', (v) => {
+    const c = on(v);
+    flick(c);
+    let least = 90, most = 0;
+    until(c, { steer: 1, throttle: 1 }, () => false, 0.3); // the tail is still on its way out
+    until(c, { steer: 1, throttle: 1 }, () => false, 3.5, () => { least = Math.min(least, out(c)); most = Math.max(most, out(c)); });
+    expect(least).toBeGreaterThan(15);
+    expect(most).toBeLessThan(38);
+    expect(kmh(c)).toBeGreaterThan(v * 0.4);
+  });
+  it('are held by tapping the keys', () => {
+    const c = on(70);
+    flick(c);
+    let inside = 0, steer = 1;
+    for (let i = 0; i < 480; i++) { // looks at the slide ten times a second, as a person would at best
+      if (i % 12 === 0) steer = out(c) < 24 ? 1 : 0;
+      until(c, { steer, throttle: 1 }, () => false, STEP / 2);
+      if (out(c) > 12 && out(c) < 38) inside += STEP;
+    }
+    expect(inside).toBeGreaterThan(2.1);
+  });
+  it('grow slowly out of plain full throttle and steering', () => {
+    for (const v of [50, 80, 110]) {
+      const c = on(v);
+      until(c, { steer: 1, throttle: 1 }, () => false, 0.5);
+      expect(out(c)).toBeLessThan(10); // a short press is only a corner
+      until(c, { steer: 1, throttle: 1 }, () => false, 2);
+      expect(out(c)).toBeGreaterThan(14);
+      expect(out(c)).toBeLessThan(35);
+    }
+  });
+  it.each([['everything', {}], ['the steering', { throttle: 1 }]] as const)('end soon after letting go of %s', (what, keys) => {
+    for (const v of [60, 90, 120]) {
+      const c = on(v);
+      flick(c);
+      until(c, { steer: 1, throttle: 1 }, () => false, 1.5);
+      expect(out(c)).toBeGreaterThan(20);
+      let back = 0;
+      until(c, keys, () => false, what === 'everything' ? 1.5 : 2.4, () => { back = Math.min(back, out(c)); });
+      expect(Math.abs(out(c)), `${v}`).toBeLessThan(6);
+      expect(back).toBeGreaterThan(-6); // no snap to the other side
+    }
+  });
+  it('end when lifting with the steering held, and at once with opposite lock', () => {
+    for (const v of [60, 90]) {
+      const c = on(v), d = on(v);
+      for (const x of [c, d]) { flick(x); until(x, { steer: 1, throttle: 1 }, () => false, 1.5); }
+      until(c, { steer: 1 }, () => false, 1.5);
+      expect(Math.abs(out(c))).toBeLessThan(10);
+      expect(until(d, { steer: -1, throttle: 1 }, () => out(d) < 8, 3)).toBeLessThan(1.3);
+      let back = 0;
+      until(d, { throttle: 1 }, () => false, 2, () => { back = Math.min(back, out(d)); });
+      expect(back).toBeGreaterThan(-16);
+      expect(Math.abs(out(d))).toBeLessThan(5);
+    }
+  });
+});
+
+it('front-wheel drive slides on gravel with the handbrake, then pulls itself straight', () => {
+  const c = spawn(hotHatch, stage(0.8));
+  launch(c, 70 / 3.6);
+  until(c, { steer: 1 }, () => false, 0.2);
+  until(c, { steer: 1, handbrake: true, throttle: 1 }, () => false, 0.4);
+  let most = 0;
+  until(c, { steer: 1, throttle: 1 }, () => false, 3.5, () => { most = Math.max(most, out(c)); });
+  expect(most).toBeGreaterThan(18);
+  expect(out(c)).toBeLessThan(12);
+});
+
+describe('forgiving on a keyboard, on loose roads too', () => {
+  const cars = [yaris, sporty, hotHatch, hatch, gt, { ...gt, class: 'gt' }, { ...formula, class: 'formula' }, { ...sporty, power: 480e3 }, { ...sporty, frontWeight: 0.4, mass: 1000 }, { ...yaris, mass: 1900, power: 400e3 }] as CarSpecs[];
+  it.each([0.6, 0.8, 1])('does not spin with friction %d, whatever the keys do', (grip) => {
+    const ground = stage(grip), every = (s: number, t: number) => (Math.floor(t / s) % 2 ? -1 : 1);
+    const ways: Record<string, (t: number) => Parameters<typeof until>[1]> = {
+      'full steering': () => ({ steer: 1, throttle: 1 }), coasting: () => ({ steer: 1 }), braking: () => ({ steer: 1, brake: 1 }),
+      tapping: (t) => ({ steer: every(0.25, t), throttle: 1 }), slalom: (t) => ({ steer: every(0.7, t), throttle: 1 }), 'long slalom': (t) => ({ steer: every(1.4, t), throttle: 1 }),
+      'on and off': (t) => ({ steer: 1, throttle: every(0.5, t) > 0 ? 1 : 0 }),
+    };
+    for (const s of cars) for (const v of [15, 25, 35, 50]) for (const [way, keys] of Object.entries(ways)) {
+      const c = spawn(s, ground), label = `${s.drive} ${s.mass} ${s.power} ${v} ${way}`;
+      launch(c, v);
+      let worst = 0;
+      for (let t = 0; t < 4 && c.velocity.length() > 5; t += 0.05) until(c, keys(t), () => c.velocity.length() < 5, 0.05, () => { worst = Math.max(worst, Math.abs(out(c))); });
+      expect(worst, label).toBeLessThan(way === 'tapping' ? 12 : 42);
+      until(c, {}, () => c.velocity.length() < 5, 2);
+      if (c.velocity.length() > 5) expect(Math.abs(out(c)), label).toBeLessThan(6);
+    }
+  });
+  it.each(['stick', 'wheel'] as const)('does not spin when a %s is thrown from side to side', (device) => {
+    for (const s of cars) {
+      const c = spawn(s, stage(0.8));
+      launch(c, 35);
+      for (let i = 0; i < 8; i++) until(c, { steer: i % 2 ? 1 : -1, throttle: 1, device }, () => false, 0.7, () => expect(Math.abs(out(c))).toBeLessThan(45));
+    }
+  });
+  it('stays out of spins under random keys', () => {
+    let seed = 5;
+    const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (const s of cars) {
+      const c = spawn(s, stage(0.8));
+      for (let i = 0; i < 200; i++) until(c, { throttle: r() > 0.25 ? 1 : 0, brake: r() > 0.85 ? 1 : 0, steer: Math.round(r() * 2 - 1) }, () => false, 0.15 + r() * 0.5, () => { if (c.forwardSpeed > 5) expect(Math.abs(out(c))).toBeLessThan(45); });
+    }
+  });
+});
+
+describe('where surfaces meet', () => {
+  const road = { kind: 'road', grip: 1, drag: 0 } as const, loose = { kind: 'sand', grip: 0.8, drag: 0.03, valid: true } as const, S = 5000;
+  /** Ground made of rectangles: from x, to x, from z, to z. */
+  const patches = (...p: [number, number, number, number, Surface][]) => new Collider(new Float32Array(p.flatMap(([a, b, c, d]) => [a, 0, c, a, 0, d, b, 0, d, a, 0, c, b, 0, d, b, 0, c])), new Uint8Array(p.flatMap((_, i) => [i, i])), p.map((q) => q[4]));
+
+  it('keeps going straight with one side on gravel', () => {
+    const half = patches([0, S, -S, S, loose], [-S, 0, -S, S, road]);
+    for (const s of [yaris, sporty, hotHatch, gt, formula]) for (const [v, keys] of [[14, { throttle: 1 }], [33, { brake: 1 }], [33, {}]] as const) {
+      const c = spawn(s, half);
+      launch(c, v);
+      until(c, keys, () => c.velocity.length() < 3, 2.5, () => expect(Math.abs(out(c))).toBeLessThan(2));
+      expect(Math.abs(c.heading) * DEG).toBeLessThan(5);
+      expect(Math.abs(c.position.x)).toBeLessThan(2.5);
+    }
+  });
+  it('changes over smoothly in the middle of a corner', () => {
+    for (const s of [yaris, sporty, hotHatch, gt]) for (const [a, b] of [[road, loose], [loose, road]] as const) {
+      const c = spawn(s, patches([-S, S, -S, 25, a], [-S, S, 25, S, b]));
+      launch(c, 25);
+      let was = c.yawRate, jolt = 0, worst = 0, last = [...c.grips], leap = 0;
+      until(c, { steer: 1, throttle: 0.5 }, () => false, 2.5, () => {
+        jolt = Math.max(jolt, Math.abs(c.yawRate - was) / STEP); was = c.yawRate;
+        leap = Math.max(leap, ...c.grips.map((g, i) => Math.abs(g - last[i]!))); last = [...c.grips];
+        worst = Math.max(worst, Math.abs(out(c)));
+      });
+      expect(Math.abs(c.grips[0]! - gripOn(b, c.ability.grip))).toBeLessThan(0.02);
+      expect(leap).toBeLessThan(0.08);
+      expect(jolt).toBeLessThan(4.5);
+      expect(worst).toBeLessThan(20);
+    }
+  });
+  it('catches a slide that runs from gravel onto tarmac', () => {
+    for (const s of [yaris, sporty]) {
+      const c = spawn(s, patches([-S, S, -S, 45, loose], [-S, S, 45, S, road]));
+      launch(c, 25);
+      until(c, { steer: 1 }, () => false, 0.2);
+      until(c, { steer: 1, handbrake: true, throttle: 1 }, () => false, 0.4);
+      let back = 0;
+      until(c, { steer: 1, throttle: 1 }, () => false, 3, () => { back = Math.min(back, out(c)); });
+      expect(c.under[0]!.kind).toBe('road');
+      expect(back).toBeGreaterThan(-5);
+      expect(Math.abs(out(c))).toBeLessThan(10);
+    }
   });
 });

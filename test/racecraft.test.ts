@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { loadCar } from '../src/ac/car.ts';
+import type { Collider, Surface } from '../src/ac/collider.ts';
 import { loadTrack, type Track } from '../src/ac/track.ts';
 import { buildBuiltinCar, buildBuiltinTrack } from '../src/builtin.ts';
 import { airAround } from '../src/game/air.ts';
@@ -113,8 +114,9 @@ describe('racing line', () => {
     const slow = mid.limit.reduce((t, v) => t + mid.length / mid.x.length / v, 0);
     expect(seconds).toBeLessThan(slow * 0.95);
   });
-  it.each([['the starter car', {}], ['a GT car', { class: 'gt', mass: 1300, power: 395e3 }], ['a prototype', { class: 'prototype', mass: 930, power: 447e3, topSpeed: 91 }], ['a formula car', { class: 'formula', mass: 740, power: 634e3, topSpeed: 94 }]] as const)('gives speeds a keyboard driver can hold: following it and its colours laps cleanly in %s', (_, specs) => {
-    const car = new CarPhysics(model.shape, { ...model.specs, ...specs }, track.collider), p = racingPath(track.spline!, car.ability), s0 = track.spawns[0]!, n = p.x.length, gap = p.at[1]!;
+  /** Drives a lap on keys by the line and its colours. */
+  const follow = (car: CarPhysics, p: ReturnType<typeof racingPath>) => {
+    const s0 = track.spawns[0]!, n = p.x.length, gap = p.at[1]!;
     car.place(s0.position.clone(), s0.heading);
     let off = 0, worst = 0, t = 0, s = track.spline!.locate(s0.position.x, s0.position.y, s0.position.z).s, gone = 0;
     for (; t < 150 && gone < p.length; t += STEP) {
@@ -126,13 +128,53 @@ describe('racing line', () => {
       err = Math.atan2(Math.sin(err), Math.cos(err));
       const limit = p.limit[point(v * 0.15)]!;
       car.step({ throttle: v < limit * 0.98 ? 1 : 0, brake: v > limit * 1.02 ? 1 : 0, steer: err > 0.02 ? 1 : err < -0.02 ? -1 : 0, handbrake: false });
-      if (car.under.every((u) => u && u.kind !== 'road' && u.kind !== 'kerb')) off++;
+      if (car.under.every((u) => u?.kind === 'grass')) off++;
       const m = point(0); if (gone > 200) worst = Math.max(worst, Math.hypot(p.x[m]! - car.position.x, p.z[m]! - car.position.z));
     }
+    return { t, off, worst, gone };
+  };
+  it.each([['the starter car', {}], ['a GT car', { class: 'gt', mass: 1300, power: 395e3 }], ['a prototype', { class: 'prototype', mass: 930, power: 447e3, topSpeed: 91 }], ['a formula car', { class: 'formula', mass: 740, power: 634e3, topSpeed: 94 }]] as const)('gives speeds a keyboard driver can hold: following it and its colours laps cleanly in %s', (_, specs) => {
+    const car = new CarPhysics(model.shape, { ...model.specs, ...specs }, track.collider), p = racingPath(track.spline!, car.ability), { t, off, worst, gone } = follow(car, p);
     console.log(`lap on the line ${t.toFixed(1)} s, furthest from it ${worst.toFixed(1)} m`);
     expect(gone).toBeGreaterThanOrEqual(p.length);
     expect(off).toBe(0);
     expect(worst).toBeLessThan(4.5);
+  });
+  /** The same track with another surface on its road, everywhere or where a test says. */
+  const resurfaced = (surface: Surface, where = (_: THREE.Vector3) => true): Collider => Object.assign(Object.create(track.collider), {
+    cast(...a: Parameters<Collider['cast']>) {
+      const hit = track.collider.cast(...a);
+      if (hit && a[3].surface.kind === 'road' && where(a[3].point)) a[3].surface = surface;
+      return hit;
+    },
+  });
+  const gravel: Surface = { kind: 'sand', grip: 0.9, drag: 0.03, valid: true };
+  it.each([['the starter car', {}], ['a rally car', { class: 'sports', mass: 1280, power: 200e3, topSpeed: 64, drive: 'AWD' }], ['a GT car', { class: 'gt', mass: 1300, power: 395e3 }]] as const)('gives speeds that also hold on gravel, in %s', (_, specs) => {
+    const ground = resurfaced(gravel), car = new CarPhysics(model.shape, { ...model.specs, ...specs }, ground), p = racingPath(track.spline!, car.ability, ground);
+    const { t, off, worst, gone } = follow(car, p);
+    console.log(`lap on the line on gravel ${t.toFixed(1)} s, furthest from it ${worst.toFixed(1)} m`);
+    expect(gone).toBeGreaterThanOrEqual(p.length);
+    expect(off).toBe(0);
+    expect(worst).toBeLessThan(4.5);
+  });
+  it('is slower on the loose part of a mixed stage only, and brakes for it in time', () => {
+    const a = ability(), line = track.spline!, dry = racingPath(line, a, track.collider), n = dry.x.length, half = (p: { x: number; z: number }) => p.x > 0;
+    expect(Array.from(racingPath(line, a).limit)).toEqual(Array.from(dry.limit));
+    const mixed = racingPath(line, a, resurfaced(gravel, half));
+    let slower = 0, loose = 0;
+    for (let i = 0; i < n; i++) {
+      expect(mixed.limit[i]!).toBeLessThanOrEqual(dry.limit[i]! + 1e-3);
+      if (mixed.x[i]! > 0) { loose++; if (mixed.limit[i]! < dry.limit[i]! * 0.85) slower++; }
+    }
+    expect(slower).toBeGreaterThan(loose * 0.5);
+    // Nowhere may it ask for more braking than the ground there gives.
+    const gap = mixed.at[1]!;
+    for (let i = 0; i < n; i++) {
+      const v = mixed.limit[i]!, w = mixed.limit[(i + 1) % n]!;
+      expect((v * v - w * w) / 2 / gap / 9.81).toBeLessThan(mixed.x[i]! > 0 ? 0.65 : 1.3);
+    }
+    // Far from any gravel nothing changes.
+    expect(Math.min(...Array.from({ length: n }, (_, i) => Math.abs(mixed.limit[i]! - dry.limit[i]!)))).toBeLessThan(1e-3);
   });
   it('lies on the road', () => {
     const line = new RacingLine(track.spline!, track.collider, ability()), pos = line.mesh.geometry.getAttribute('position');

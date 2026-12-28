@@ -46,8 +46,9 @@ export function tyreMix(s: TyreState, speed: number): TyreMix {
     if (!u) return;
     down += 0.25;
     if (u.kind === 'kerb') { kerb += 0.4; kerbPan += i % 2 ? 0.2 : -0.2; }
-    else if (u.kind === 'grass') grass += 0.25;
-    else if (u.kind === 'sand') gravel += 0.25;
+    // Tyres that slide plough through loose ground and throw more of it about.
+    else if (u.kind === 'grass') grass += 0.25 + 0.1 * s.slips[i]!;
+    else if (u.kind === 'sand') gravel += 0.25 + 0.15 * s.slips[i]!;
   });
   const roll = ramp(v, 1, 22);
   // Kerb blocks are about 60 cm long.

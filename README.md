@@ -78,9 +78,11 @@ Within a type, a heavier car feels lazier and gains less from its wings. The typ
 
 The **handbrake** locks the rear wheels and takes the drive off them. Steer and tap it to swing the tail out, let go and the car gathers itself up; hold both from about 60 km/h and it comes right round. Without steering it stops the car in a straight line, but slowly.
 
-Gravel and grass that a mod marks as part of the track, such as the road of a rally stage, are slippery but let you drive at speed. Beside the track they slow you down a lot.
+Gravel, dirt and grass that a mod marks as part of the track, such as the road of a rally stage, let you drive at speed on about half the grip of tarmac. Many mods list them as nearly as grippy as tarmac, so the game takes the mod's figure only as a hint of how slippery they are. Beside the track they slow you down a lot.
 
-The **racing line** runs along the road ahead: green means your speed is fine, amber lift, red brake. It uses the track's own AI line where that is a real racing line, and works one out where it is not. Switch it off with L or in Settings.
+On such **loose roads** the tyres let go later and more gently, so the car keeps steering while it slides. Start a slide with the handbrake, or by staying on the throttle while you steer, then keep both the throttle and the steering pressed to hold it at 15 to 35 degrees. Tap the steering for less angle. Let go of the keys, or steer the other way, and the car straightens up. Front-wheel drive needs the handbrake and pulls itself straight again after a moment.
+
+The **racing line** runs along the road ahead: green means your speed is fine, amber lift, red brake. The speeds suit your car and the surface the line runs over. It uses the track's own AI line where that is a real racing line, and works one out where it is not. Switch it off with L or in Settings.
 
 Follow another car closely and its **slipstream** cuts your drag, so you gain on the straights. In corners the same disturbed air costs downforce, mostly at the front of race cars. Turbo engines take a moment to build boost. Tyres do not wear.
 

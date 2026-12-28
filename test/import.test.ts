@@ -77,6 +77,17 @@ describe('formats', () => {
       expect(of(ini, mesh).grip).toBeLessThan(0.7); // also when the mod forgets the friction
     }
   });
+  it('knows dirt and mud by name, with or without surfaces.ini', () => {
+    const of = (ini: string, mesh: string) => { const t = surfaceTable(parseIni(ini)); return t.surfaces[t.find(mesh)]!; };
+    for (const mesh of ['1DIRT_01', '12dirtroad', '1MUD', '3TERRAIN_DIRT']) {
+      expect(of('', mesh).kind, mesh).toBe('sand');
+      expect(of('', mesh).grip, mesh).toBeLessThan(0.8);
+      expect(of('', mesh).drag, mesh).toBeLessThan(0.05); // to be driven on
+    }
+    for (const key of ['DIRT', 'DIRTROAD', 'ROAD_DIRT']) expect(of(`[SURFACE_0]\nKEY=${key}\nFRICTION=0.95\nDAMPING=0\nIS_VALID_TRACK=1`, `1${key}`)).toEqual({ kind: 'sand', grip: 0.95, drag: 0, valid: true });
+    expect(of('', '1ROAD_main').kind).toBe('road');
+    expect(of('', '1GRASS_DIRT').kind).toBe('grass');
+  });
 });
 
 describe('mod import', () => {

@@ -6,6 +6,7 @@ import { airAround, type Air } from './air.ts';
 import { CAMERAS, CameraRig } from './camera.ts';
 import { gapText, gapTo, Pace, stageGapText } from './gaps.ts';
 import { clock, Hud, type Standing } from './hud.ts';
+import type { Wheel } from './devices.ts';
 import { Input } from './input.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
 import { RacingLine } from './racing-line.ts';
@@ -119,10 +120,11 @@ export class RaceSession {
       else if (this.started && !this.tracker.finished) this.reset();
     });
     this.input.enabled = true;
-    if (!link) { this.started = true; this.hud.note('Arrow keys or WASD to drive', 5); }
+    if (!link) { this.started = true; this.hud.note('Drive with the arrow keys, WASD or a controller', 5); }
     else this.hud.note('Waiting for the other drivers');
   }
   setPaused(on: boolean) { this.input.enabled = !on; }
+  setWheel(wheel: Wheel | null, range: number) { this.input.wheel = wheel; this.input.range = range; }
   setSensitivity(v: number) { this.car.steerSpeed = v; }
   setRacingLine(on: boolean) {
     const { spline, collider } = this.track;
@@ -184,6 +186,7 @@ export class RaceSession {
   update(dt: number) {
     const { car, tracker, limits, link, track } = this;
     this.countdown();
+    this.input.poll();
     const now = link ? link.now() : 0;
     for (const r of this.remotes.values()) r.update(now, dt);
 

@@ -1,17 +1,24 @@
+import { connected, readAll, type Action, type Reading, type Wheel } from './devices.ts';
 import type { Controls } from './physics.ts';
 
 const KEYS = {
   throttle: ['ArrowUp', 'KeyW'], brake: ['ArrowDown', 'KeyS'], left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], handbrake: ['Space'],
 };
-type Action = 'reset' | 'camera' | 'line' | 'menu';
 const ACTIONS: Record<string, Action> = { KeyR: 'reset', KeyC: 'camera', KeyL: 'line', Escape: 'menu' };
 const DRIVING = new Set([...Object.values(KEYS).flat(), 'KeyB', ...Object.keys(ACTIONS)]);
 
-/** Keyboard first (by key position, so WASD works on any layout), with a gamepad if one is in use. */
+/** Keyboard (by key position, so WASD works on any layout), gamepads and wheels, all at once. */
 export class Input {
   enabled = false;
   lookBack = false;
+  wheel: Wheel | null = null;
+  /** Part of the wheel's travel that gives full steering. */
+  range = 1;
   private down = new Set<string>();
+  private held: Reading[] = [];
+  /** Buttons that were already down; null before the first look. */
+  private pressed: Set<Action> | null = null;
+  private device: Controls['device'];
   private onAction: (a: Action) => void;
   private abort = new AbortController();
   constructor(onAction: (a: Action) => void) {
@@ -28,19 +35,27 @@ export class Input {
     addEventListener('keyup', (e) => this.down.delete(e.code), { signal });
     addEventListener('blur', () => this.down.clear(), { signal });
   }
+  /** Looks at the controllers. Call once a frame, also while paused, so that the menu button can close the menu. */
+  poll() {
+    this.held = readAll(connected(), this.wheel, this.range);
+    const now = new Set(this.held.flatMap((r) => [...r.pressed])), before = this.pressed ?? now;
+    this.pressed = now;
+    this.lookBack = this.enabled && (this.down.has('KeyB') || this.held.some((r) => r.look));
+    for (const a of now) if (!before.has(a) && (this.enabled || a === 'menu')) this.onAction(a);
+  }
   read(): Controls {
     if (!this.enabled) return { throttle: 0, brake: 0, steer: 0, handbrake: false };
     const on = (k: keyof typeof KEYS) => (KEYS[k].some((c) => this.down.has(c)) ? 1 : 0);
-    this.lookBack = this.down.has('KeyB');
-    const c = { throttle: on('throttle'), brake: on('brake'), steer: on('left') - on('right'), handbrake: on('handbrake') === 1 };
-    const pad = navigator.getGamepads?.().find((p) => p?.connected && p.mapping === 'standard');
-    if (pad) {
-      const x = pad.axes[0] ?? 0;
-      c.throttle = Math.max(c.throttle, pad.buttons[7]?.value ?? 0);
-      c.brake = Math.max(c.brake, pad.buttons[6]?.value ?? 0);
-      if (!c.steer && Math.abs(x) > 0.1) c.steer = -Math.sign(x) * ((Math.abs(x) - 0.1) / 0.9) ** 1.5;
-      c.handbrake ||= !!pad.buttons[0]?.pressed;
+    const c: Controls = { throttle: on('throttle'), brake: on('brake'), steer: on('left') - on('right'), handbrake: on('handbrake') === 1 };
+    if (c.steer) this.device = undefined;
+    for (const r of this.held) {
+      c.throttle = Math.max(c.throttle, r.throttle);
+      c.brake = Math.max(c.brake, r.brake);
+      c.handbrake ||= r.handbrake;
+      // Whichever is turned furthest steers, so a wheel lying idle does not get in the way.
+      if (Math.abs(r.steer) > Math.abs(c.steer)) { c.steer = r.steer; this.device = r.device; }
     }
+    c.device = this.device;
     return c;
   }
   dispose() { this.abort.abort(); }

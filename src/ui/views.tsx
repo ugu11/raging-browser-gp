@@ -6,6 +6,7 @@ import { clock } from '../game/hud.ts';
 import type { Quality } from '../game/stage.ts';
 import { Account, Leaderboard } from './account.tsx';
 import type { App } from './app.ts';
+import { Controllers } from './controllers.tsx';
 import { Outline } from './outline.tsx';
 
 type P = { app: App };
@@ -36,6 +37,7 @@ export function Root({ app }: P) {
     {app.dialog === 'cars' && <Garage app={app} kind="car" />}
     {app.dialog === 'tracks' && <Garage app={app} kind="track" />}
     {app.dialog === 'settings' && <Modal app={app} title="Settings"><Settings app={app} /></Modal>}
+    {app.dialog === 'controllers' && <Modal app={app} title="Controllers"><Controllers app={app} /></Modal>}
     {app.dialog === 'account' && <Modal app={app} title="Your account"><Account app={app} /></Modal>}
     {app.dialog === 'board' && <Modal app={app} title="Best laps" note={app.boardTrack.name}><Leaderboard app={app} track={app.boardTrack} /></Modal>}
     {app.dialog === 'menu' && <Modal app={app} title="Paused" note={app.lobby ? 'The race carries on while this is open.' : undefined}>
@@ -53,7 +55,7 @@ export function Root({ app }: P) {
   </>;
 }
 
-const Keys = () => <p class="keys"><kbd>↑↓←→</kbd> or <kbd>WASD</kbd> drive, <kbd>Space</kbd> handbrake, <kbd>R</kbd> reset, <kbd>C</kbd> camera, <kbd>B</kbd> look back, <kbd>L</kbd> racing line</p>;
+const Keys = () => <p class="keys"><kbd>↑↓←→</kbd> or <kbd>WASD</kbd> drive, <kbd>Space</kbd> handbrake, <kbd>R</kbd> reset, <kbd>C</kbd> camera, <kbd>B</kbd> look back, <kbd>L</kbd> racing line. Gamepads and wheels work too.</p>;
 
 function HudMount({ app }: P) {
   const ref = useRef<HTMLDivElement>(null), hud = app.session!.hud;
@@ -222,9 +224,10 @@ function Garage({ app, kind }: P & { kind: 'car' | 'track' }) {
 
 function Settings({ app }: P) {
   return <div class="settings">
+    <div class="options"><span>Gamepad or wheel</span><button onClick={() => app.open('controllers')}>Controllers</button></div>
     <label class="field"><span>Steering sensitivity <b>{Math.round(app.saved.sensitivity * 100)}%</b></span>
       <input type="range" min={0.4} max={1.8} step={0.1} value={app.saved.sensitivity} onInput={(e) => app.setSensitivity(Number(e.currentTarget.value))} /></label>
-    <p class="hint">Lower turns the wheel more gently when you press a key. Higher reacts faster.</p>
+    <p class="hint">Lower turns the wheel more gently when you press a key or move the stick. Higher reacts faster. A racing wheel is not affected.</p>
     <div class="options"><span>Racing line</span><button class="switch" role="switch" aria-label="Racing line" aria-checked={app.saved.racingLine} onClick={() => app.setRacingLine(!app.saved.racingLine)}>{app.saved.racingLine ? 'On' : 'Off'}</button></div>
     <p class="hint">Shows the way round on the road, red where you should brake. Press L while driving to switch it.</p>
     <label class="field">Graphics<select value={app.saved.quality} onChange={(e) => app.setQuality(e.currentTarget.value as Quality)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>

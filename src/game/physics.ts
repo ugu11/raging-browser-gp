@@ -7,7 +7,8 @@ import { hitWalls } from './collision.ts';
 
 export { collideCars } from './collision.ts';
 
-export interface Controls { throttle: number; brake: number; steer: number; handbrake: boolean }
+/** Pedals 0 to 1, steering -1 to 1 with left positive. `device` is left out for keys, which need smoothing that a stick or wheel does not. */
+export interface Controls { throttle: number; brake: number; steer: number; handbrake: boolean; device?: 'stick' | 'wheel' }
 
 export const STEP = 1 / 120;
 const G = 9.81;
@@ -239,7 +240,8 @@ export class CarPhysics {
     // Steering: a key press sweeps the wheel, and lock is limited to what the tyres can use at this speed.
     const target = clamp(input.steer, -1, 1);
     const returning = Math.sign(target) !== Math.sign(this.steer) || Math.abs(target) < Math.abs(this.steer);
-    const rate = (returning ? 6.5 * Math.max(0.8, this.steerSpeed) : THREE.MathUtils.lerp(4.6, 2.6, clamp(speed / 60, 0, 1)) * this.steerSpeed) * dt;
+    const byHand = input.device === 'wheel' ? 30 : input.device === 'stick' ? 9 * this.steerSpeed : 0;
+    const rate = (byHand || (returning ? 6.5 * Math.max(0.8, this.steerSpeed) : THREE.MathUtils.lerp(4.6, 2.6, clamp(speed / 60, 0, 1)) * this.steerSpeed)) * dt;
     this.steer += clamp(target - this.steer, -rate, rate);
     const lock = Math.min(0.55, (shape.wheelbase * this.mu * grips[0]! * Math.max(G, total)) / Math.max(1, speed * speed) + 0.09);
     const drift = vl > 6 ? Math.atan2(vs, vl) : 0;
@@ -302,7 +304,7 @@ export class CarPhysics {
 
     const air = this.drag * vl * vl * (1 - 0.4 * this.air.tow - 0.08 * this.air.push);
     let resist = stopping + (0.1 + surfaceDrag * Math.abs(vl) * 0.4) * hold + air;
-    if (!throttle && !reverse) resist += (0.35 + 0.9 * (this.rpm / specs.maxRpm)) * hold; // engine braking
+    resist += Math.max(0, 1 - this.throttle * 5) * (0.35 + 0.9 * (this.rpm / specs.maxRpm)) * hold; // engine braking, gone after the first bit of throttle
     const vl0 = vl;
     vl += push * dt;
     vl = Math.abs(vl) <= resist * dt && !engine ? 0 : vl - Math.sign(vl) * Math.min(Math.abs(vl), resist * dt);

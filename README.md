@@ -43,7 +43,26 @@ If you do not need Vercel, step 1 alone is enough: that server also serves the g
 | B | Look back |
 | Esc | Menu |
 
-Steering lock follows what the tyres can use at your speed, gears are automatic, and slides are partly caught for you. Gamepads work too. If the car feels too nervous or too slow to turn, change **Steering sensitivity** in Settings or in the Esc menu.
+Steering lock follows what the tyres can use at your speed, gears are automatic, and slides are partly caught for you. If the car feels too nervous or too slow to turn, change **Steering sensitivity** in Settings or in the Esc menu.
+
+### Gamepads and wheels
+
+**Xbox, PlayStation and similar gamepads** work once you press a button on them. The left stick steers and the triggers are throttle (right) and brake (left), by how far you press.
+
+| Xbox | PlayStation | |
+| --- | --- | --- |
+| A | Cross | Handbrake |
+| B | Circle | Look back |
+| X | Square | Back onto the track |
+| Y | Triangle | Change camera |
+| View | Create | Racing line on or off |
+| Menu | Options | Open or close the menu |
+
+**Racing wheels** (Moza, Fanatec, Logitech, Thrustmaster and others) and pedals, also with their own USB cable, need setting up once: **Settings**, **Controllers**, **Set up a wheel**. The game asks you to turn the wheel, press each pedal and choose buttons, and this browser remembers it. **Wheel travel for full steering** sets how far you have to turn. Any other controller that is not recognised can be set up the same way.
+
+Browsers cannot send force feedback to a wheel. Set a centring spring in the wheel's own software, or it will feel loose. Gears stay automatic, so paddles and shifters can only be used as buttons.
+
+### How cars behave
 
 Cars drive differently from each other. Weight shifts as you brake, accelerate and turn: brake in a straight line, lift to tighten the line, and go easy on the throttle out of slow corners in a powerful rear-driven car. Race cars gain grip with speed.
 

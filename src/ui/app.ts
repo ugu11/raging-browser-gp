@@ -4,6 +4,7 @@ import { loadCar, type CarModel } from '../ac/car.ts';
 import { importMods } from '../ac/import.ts';
 import { breathe, loadTrack, type Track } from '../ac/track.ts';
 import { BUILTIN_CAR, BUILTIN_TRACK } from '../builtin.ts';
+import { nameOf, type Wheel } from '../game/devices.ts';
 import { RaceSession, type Driver } from '../game/session.ts';
 import { clock } from '../game/hud.ts';
 import { Stage, type Quality } from '../game/stage.ts';
@@ -14,15 +15,15 @@ import { NetClient } from '../net/client.ts';
 import { ContentSync } from '../net/content.ts';
 import { Showroom } from './showroom.ts';
 
-interface Saved { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean }
+interface Saved { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; wheel: Wheel | null; wheelRange: number }
 const DEFAULTS: Saved = {
   name: '', car: { key: BUILTIN_CAR, name: 'Starter GT', skin: 'Signal' }, track: { key: BUILTIN_TRACK, layout: '', name: 'Starter Raceway' },
-  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1, racingLine: true,
+  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1, racingLine: true, wheel: null, wheelRange: 0.4,
 };
 const STORE = 'rbgp';
 const load = (): Saved => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) ?? '{}') }; } catch { return DEFAULTS; } };
 
-export type Dialog = 'cars' | 'tracks' | 'settings' | 'menu' | 'account' | 'board' | null;
+export type Dialog = 'cars' | 'tracks' | 'settings' | 'controllers' | 'menu' | 'account' | 'board' | null;
 
 /** Application state and flow. Components read fields and call methods; `changed` re-renders. */
 export class App {
@@ -62,9 +63,17 @@ export class App {
     this.showroom = new Showroom(this.stage);
     this.showroom.show(true);
     this.stage.renderer.setAnimationLoop((t) => this.frame(t));
+    addEventListener('gamepadconnected', ({ gamepad: g }) => {
+      if (this.dialog === 'controllers') return;
+      const known = g.mapping === 'standard' || Object.values(this.saved.wheel ?? {}).some((s) => s.id === g.id);
+      this.say(known ? `${nameOf(g)} connected` : `${nameOf(g)} connected. Set it up under Settings, Controllers`);
+    });
+    addEventListener('gamepaddisconnected', ({ gamepad: g }) => this.say(`${nameOf(g)} disconnected`));
     addEventListener('pagehide', (e) => { if (!e.persisted) this.net?.close(); });
     addEventListener('beforeunload', (e) => { if (this.session && this.lobby) e.preventDefault(); });
   }
+  /** Also from the menu button of a controller, which closes the menu again. */
+  private toggleMenu() { if (!this.dialog || this.dialog === 'menu') this.open(this.dialog ? null : 'menu'); }
   async start() {
     void account.check().then(() => this.changed());
     await library.dropOldBorrowed();
@@ -133,6 +142,8 @@ export class App {
   setName(name: string) { this.saved.name = name.slice(0, 20); this.save(); this.changed(); }
   setVolume(v: number) { this.saved.volume = v; this.session?.setVolume(v); this.save(); this.changed(); }
   setSensitivity(v: number) { this.saved.sensitivity = v; this.session?.setSensitivity(v); this.save(); this.changed(); }
+  setWheel(w: Wheel | null) { this.saved.wheel = w; this.session?.setWheel(w, this.saved.wheelRange); this.save(); this.changed(); }
+  setWheelRange(v: number) { this.saved.wheelRange = v; this.session?.setWheel(this.saved.wheel, v); this.save(); this.changed(); }
   setRacingLine(on: boolean) { this.saved.racingLine = on; this.session?.setRacingLine(on); this.save(); this.changed(); }
   setQuality(q: Quality) {
     this.saved.quality = q;
@@ -267,6 +278,7 @@ export class App {
       this.showroom.show(false);
       this.session = make(ready);
       this.session.setSensitivity(this.saved.sensitivity);
+      this.session.setWheel(this.saved.wheel, this.saved.wheelRange);
       this.session.setRacingLine(this.saved.racingLine);
       this.session.onLine = (on) => { this.saved.racingLine = on; this.save(); this.changed(); };
       const mine = drivers.find((d) => d.me)!;
@@ -282,7 +294,7 @@ export class App {
   async practice() {
     await this.loadCatalog(2000);
     const { car, track, volume } = this.saved;
-    return this.enter(({ track: t, drivers }) => new RaceSession(this.stage, t, drivers, null, null, volume, () => this.open('menu')), [{ slot: 0, place: 0, name: 'You', car, me: true }], track);
+    return this.enter(({ track: t, drivers }) => new RaceSession(this.stage, t, drivers, null, null, volume, () => this.toggleMenu()), [{ slot: 0, place: 0, name: 'You', car, me: true }], track);
   }
   private endSession() {
     this.session?.dispose();
@@ -369,7 +381,7 @@ export class App {
       qualifying: s.qualifying === true,
       best: (slot) => this.lobby?.players.find((p) => p.slot === slot)?.best ?? null,
       status: () => `${Math.round(net.rtt)} ms`,
-    }, this.saved.volume, () => this.open('menu')), racers, s.settings.track);
+    }, this.saved.volume, () => this.toggleMenu()), racers, s.settings.track);
     if (!ok) { this.leaveLobby(); return; }
     // The race may have been called off while we were loading, or this was qualifying and the race is next.
     if (this.lobby?.phase !== 'race' || this.lobby.heat !== s.heat) this.endSession();

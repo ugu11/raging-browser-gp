@@ -62,6 +62,29 @@ describe('weight and grip', () => {
   });
 });
 
+describe('pedals and wheels', () => {
+  it('accelerates and brakes by how far the pedal is pressed', () => {
+    const gain = (throttle: number) => { const c = spawn(gt); launch(c, 30); until(c, { throttle }, () => false, 1.5); return c.forwardSpeed; };
+    const stop = (brake: number) => { const c = spawn(gt); launch(c, 40); until(c, { brake }, () => false, 1); return 40 - c.forwardSpeed; };
+    const levels = [0, 0.1, 0.25, 0.5, 0.75, 1];
+    for (const f of [gain, stop]) { const v = levels.map(f); for (let i = 1; i < v.length; i++) expect(v[i]!, `${f.name} ${levels[i]}`).toBeGreaterThan(v[i - 1]! + 0.05); }
+    expect(stop(0.5) / stop(1)).toBeGreaterThan(0.4);
+    expect(stop(0.5) / stop(1)).toBeLessThan(0.65);
+  });
+  it('turns the front wheels with a racing wheel at once, and with a stick sooner than with keys', () => {
+    const after = (device?: 'stick' | 'wheel') => { const c = spawn(gt); launch(c, 40); until(c, { steer: 0.5, device }, () => false, 0.04); return c.steer; };
+    expect(after('wheel')).toBeCloseTo(0.5);
+    expect(after('stick')).toBeGreaterThan(after() * 2);
+  });
+  it.each(['stick', 'wheel'] as const)('does not spin when a %s is thrown from side to side', (device) => {
+    for (const s of [hatch, gt, formula]) {
+      const c = spawn(s);
+      launch(c, 45);
+      for (let i = 0; i < 8; i++) until(c, { steer: i % 2 ? 1 : -1, throttle: 1, device }, () => false, 0.7, () => expect(Math.abs(slideOf(c)) * DEG).toBeLessThan(45));
+    }
+  });
+});
+
 describe('forgiving on a keyboard', () => {
   const layouts = [hatch, gt, formula, { ...gt, drive: 'AWD' as const }, { ...gt, frontWeight: 0.4 }, { ...formula, race: false, power: 700e3 }];
   it.each([22, 35, 50, 65])('does not spin with full steering at %d m/s, whatever the pedals do', (v) => {

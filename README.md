@@ -46,6 +46,8 @@ Steering lock follows what the tyres can use at your speed, gears are automatic,
 
 Cars drive differently from each other. Weight shifts as you brake, accelerate and turn: brake in a straight line, lift to tighten the line, and go easy on the throttle out of slow corners in a powerful rear-driven car. Race cars gain grip with speed.
 
+Barriers, posts and other cars are solid. Glancing hits scrape along, and catching something off centre turns the car. After a reset, other cars pass through you for two seconds.
+
 ### Track limits
 
 Keep at least one wheel on the road or kerb. With all four off, the lap no longer counts as your best. In a race you get three warnings, then 5 seconds are added each time. You are not warned if another car touched you just before, if you reset with R, or if you lost a third of your speed without cutting the corner. A long shortcut does not count at all: press R to go back to where you left the track. The host can turn track limits off in the lobby.
@@ -89,6 +91,8 @@ What is read from a mod:
 | Tracks | Layouts (`models_*.ini`), surfaces (including which count as track), grid slots, timing gates, the AI line for laps and the minimap |
 | Cars | Liveries, wheels, and power curve, weight, top speed and class from `ui_car.json`. From an unpacked `data` folder also gear ratios, drive layout, tyre grip, weight balance and centre of gravity |
 
+As in Assetto Corsa, only track meshes whose name starts with a digit can be hit.
+
 Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_car.json` are used instead), FMOD sound (engine sound is synthesised), animations, and Custom Shaders Patch extras. Normal maps are ignored to keep things fast.
 
 ## Graphics
@@ -123,7 +127,7 @@ Environment variables for the server. `npm start` also reads them from a `.env` 
 ## How it fits together
 
 - `src/ac`: Assetto Corsa file formats, mod import, and turning models into merged geometry plus a collision tree
-- `src/game`: car physics (fixed 120 Hz), lap tracking, cameras, HUD, sound, rendering with automatic resolution scaling
+- `src/game`: car physics (fixed 120 Hz), lap tracking, cameras, HUD, sound, rendering with automatic resolution scaling. Each browser works out its own half of a crash between two cars, and rivals are drawn where they are predicted to be right now
 - `src/admin.tsx`, `server/catalog.ts`: the admin page and the cars and tracks it manages
 - `src/net`, `server`, `shared`: lobbies, 30 Hz car state relay, mod transfer
 - `src/builtin.ts`: generates the starter car and track as real KN5 mods

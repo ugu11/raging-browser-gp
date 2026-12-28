@@ -5,20 +5,31 @@ export interface Surface { kind: 'road' | 'kerb' | 'grass' | 'sand'; grip: numbe
 export interface GroundHit { distance: number; point: THREE.Vector3; normal: THREE.Vector3; surface: Surface }
 
 const ray = new THREE.Ray();
-const tri = new THREE.Triangle();
-const closest = new THREE.Vector3();
-const sphere = new THREE.Sphere();
-const triNormal = new THREE.Vector3();
 
-/** Static world collision: rays for wheels and camera, spheres for bodywork against walls. */
+/** Vertex indices of the triangles more than about 57 degrees from flat. */
+function steep(p: Float32Array) {
+  const out: number[] = [];
+  for (let i = 0; i + 8 < p.length; i += 9) {
+    const ax = p[i + 3]! - p[i]!, ay = p[i + 4]! - p[i + 1]!, az = p[i + 5]! - p[i + 2]!, bx = p[i + 6]! - p[i]!, by = p[i + 7]! - p[i + 1]!, bz = p[i + 8]! - p[i + 2]!;
+    const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx, l = Math.hypot(x, y, z);
+    if (l > 1e-8 && Math.abs(y) <= 0.55 * l) for (let k = 0; k < 3; k++) out.push(i / 3 + k);
+  }
+  return new Uint32Array(out);
+}
+
+/** Static world collision: rays for wheels and camera, upright triangles for bodywork. */
 export class Collider {
   readonly bvh: MeshBVH;
+  /** Only what a car can run into, so that open road costs next to nothing. */
+  private upright: MeshBVH | null = null;
   private surfaceOf: Uint8Array;
   private surfaces: Surface[];
   constructor(positions: Float32Array, surfaceOf: Uint8Array, surfaces: Surface[]) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     this.bvh = new MeshBVH(g, { indirect: true });
+    const walls = steep(positions);
+    if (walls.length) this.upright = new MeshBVH(new THREE.BufferGeometry().setAttribute('position', g.getAttribute('position')).setIndex(new THREE.BufferAttribute(walls, 1)));
     this.surfaceOf = surfaceOf;
     this.surfaces = surfaces;
   }
@@ -34,26 +45,8 @@ export class Collider {
     out.surface = this.surfaces[this.surfaceOf[hit.faceIndex!]!]!;
     return true;
   }
-  /** Deepest overlap between a sphere and near-vertical triangles. Returns depth, writes the push direction. */
-  hitWall(center: THREE.Vector3, radius: number, push: THREE.Vector3): number {
-    let depth = 0;
-    sphere.set(center, radius);
-    this.bvh.shapecast({
-      intersectsBounds: (box) => sphere.intersectsBox(box),
-      intersectsTriangle: (t) => {
-        t.getNormal(triNormal);
-        if (Math.abs(triNormal.y) > 0.55) return false;
-        tri.copy(t).closestPointToPoint(center, closest);
-        const d = closest.distanceTo(center);
-        if (radius - d > depth && d > 1e-5) {
-          depth = radius - d;
-          push.subVectors(center, closest).setY(0);
-          if (push.lengthSq() < 1e-8) push.copy(triNormal).setY(0);
-          push.normalize();
-        }
-        return false;
-      },
-    });
-    return depth;
+  /** Calls back with every near-vertical triangle that may touch a box. */
+  walls(box: THREE.Box3, visit: (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => void) {
+    this.upright?.shapecast({ intersectsBounds: (b) => box.intersectsBox(b), intersectsTriangle: (t) => { visit(t.a, t.b, t.c); return false; } });
   }
 }

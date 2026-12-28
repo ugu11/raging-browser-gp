@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import type { CarShape } from '../ac/car.ts';
 import type { Collider, GroundHit, Surface } from '../ac/collider.ts';
 import type { CarSpecs } from '../ac/pack.ts';
+import { hitWalls } from './collision.ts';
+
+export { collideCars } from './collision.ts';
 
 export interface Controls { throttle: number; brake: number; steer: number; handbrake: boolean }
 
@@ -22,7 +25,7 @@ const curve = (slip: number) => Math.sin(1.4 * Math.atan(15 * slip));
 
 const ROAD: Surface = { kind: 'road', grip: 1, drag: 0 };
 const o = new THREE.Vector3(), down = new THREE.Vector3(), N = new THREE.Vector3(), F = new THREE.Vector3(), L = new THREE.Vector3();
-const up = new THREE.Vector3(), t1 = new THREE.Vector3(), t2 = new THREE.Vector3(), push = new THREE.Vector3(), q = new THREE.Quaternion();
+const up = new THREE.Vector3(), t1 = new THREE.Vector3(), t2 = new THREE.Vector3(), q = new THREE.Quaternion();
 const hit: GroundHit = { distance: 0, point: new THREE.Vector3(), normal: new THREE.Vector3(), surface: ROAD };
 
 /**
@@ -57,6 +60,10 @@ export class CarPhysics {
   surface: Surface = ROAD;
   /** Strongest wall or car impact since last read, in m/s. */
   impact = 0;
+  /** 0..1, how fast the bodywork is sliding along a wall or another car. Fades out when contact ends. */
+  scrape = 0;
+  /** Seconds left during which other cars pass through, for a car that was just put back on the track. */
+  untouchable = 0;
   /** longitudinal and lateral acceleration, for body lean */
   readonly accel = { long: 0, lat: 0 };
   readonly gaps = [0, 0, 0, 0];
@@ -71,7 +78,7 @@ export class CarPhysics {
   wheelspin = 0;
   readonly shape: CarShape;
   readonly specs: CarSpecs;
-  private collider: Collider;
+  readonly collider: Collider;
   private shiftTimer = 0;
   private gearTop: number[];
   private contacts = [0, 1, 2, 3].map(() => new THREE.Vector3());
@@ -80,7 +87,7 @@ export class CarPhysics {
   private downforce: number;
   private track: number;
   /** z is relative to the middle of the wheelbase */
-  private cg: { front: number; height: number; z: number };
+  readonly cg: { front: number; height: number; z: number };
   private driven: boolean[];
   private launchRpm: number;
   /** What the ground pushes back with, smoothed; drops over crests and rises in dips. */
@@ -118,6 +125,7 @@ export class CarPhysics {
     this.yawRate = this.steer = this.steerAngle = this.sliding = 0;
     this.gear = 1;
     this.support = G;
+    this.scrape = 0;
     this.wheelspin = this.accel.long = this.accel.lat = this.rates.long = this.rates.lat = 0;
     this.sync();
   }
@@ -125,12 +133,14 @@ export class CarPhysics {
 
   step(input: Controls, dt = STEP) {
     this.sync();
+    this.scrape = this.scrape < 0.01 ? 0 : this.scrape * Math.exp(-9 * dt);
+    this.untouchable = Math.max(0, this.untouchable - dt);
     up.set(0, 1, 0).applyQuaternion(this.rotation);
     this.drive(input, this.suspension(dt), dt);
     const limit = 150;
     if (this.velocity.lengthSq() > limit * limit) this.velocity.setLength(limit);
     this.position.addScaledVector(this.velocity, dt);
-    this.walls();
+    hitWalls(this);
   }
 
   private suspension(dt: number) {
@@ -351,53 +361,15 @@ export class CarPhysics {
     this.rpm += (Math.min(max, want) - this.rpm) * Math.min(1, 16 * dt);
   }
 
-  private walls() {
-    const { shape } = this, r = shape.halfWidth * 0.95;
-    const travel = t1.subVectors(this.position, this.previousPosition).length();
-    if (travel > r * 0.4) {
-      // Fast enough to skip through a thin wall in one step: sweep first.
-      o.copy(this.previousPosition).addScaledVector(up, r + 0.25);
-      t1.divideScalar(travel);
-      if (this.collider.cast(o, t1, travel + r * 0.5, hit) && Math.abs(hit.normal.y) < 0.55) {
-        this.position.copy(this.previousPosition).addScaledVector(t1, Math.max(0, hit.distance - r * 0.5));
-      }
-    }
-    F.set(0, 0, 1).applyQuaternion(this.rotation);
-    for (const z of [shape.front - r, 0, shape.rear + r]) {
-      o.copy(this.position).addScaledVector(up, r + 0.25).addScaledVector(F, z);
-      const depth = this.collider.hitWall(o, r, push);
-      if (depth > 0) this.shove(push, depth, z, 0.15);
-    }
-  }
-
-  /** Resolves an overlap: moves out, removes the speed going in, and turns the nose away. */
+  /** Moves the car out of something that is not part of the track, takes away the speed going in and turns the nose. */
   shove(dir: THREE.Vector3, depth: number, leverZ: number, bounce: number, otherSpeed = 0) {
     this.position.addScaledVector(dir, Math.min(depth, 0.5));
     const vn = this.velocity.dot(dir) - otherSpeed;
     if (vn >= 0) return;
     this.velocity.addScaledVector(dir, -vn * (1 + bounce));
-    this.velocity.multiplyScalar(1 - Math.min(0.12, -vn * 0.012));
     const side = dir.dot(L.set(1, 0, 0).applyQuaternion(this.rotation));
     this.yawRate = clamp(this.yawRate + side * leverZ * Math.min(-vn, 12) * 0.12, -2.5, 2.5);
     this.impact = Math.max(this.impact, -vn);
   }
 }
 const IDENTITY = new THREE.Quaternion();
-
-/** Pushes a car out of another one. Each client only moves its own car, so it takes half the overlap. */
-export function collideCars(own: CarPhysics, other: { position: THREE.Vector3; rotation: THREE.Quaternion; velocity: THREE.Vector3; shape: CarShape; mass: number }) {
-  if (own.position.distanceToSquared(other.position) > 64) return;
-  const discs = (s: CarShape) => [s.front - s.halfWidth, 0, s.rear + s.halfWidth];
-  for (const a of discs(own.shape)) for (const b of discs(other.shape)) {
-    o.set(0, 0, a).applyQuaternion(own.rotation).add(own.position);
-    t2.set(0, 0, b).applyQuaternion(other.rotation).add(other.position);
-    push.subVectors(o, t2);
-    if (Math.abs(push.y) > 1.6) continue;
-    push.y = 0;
-    const d = push.length(), reach = own.shape.halfWidth + other.shape.halfWidth;
-    if (d >= reach || d < 1e-4) continue;
-    push.divideScalar(d);
-    const theirs = other.velocity.dot(push), mine = own.velocity.dot(push);
-    own.shove(push, (reach - d) * 0.5, a, 0.1, (mine * own.specs.mass + theirs * other.mass) / (own.specs.mass + other.mass));
-  }
-}

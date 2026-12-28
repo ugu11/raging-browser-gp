@@ -208,3 +208,54 @@ describe.each(KINDS)('safe on keys, %s', (kind) => {
     expect(Math.abs(slideOf(c)) * DEG).toBeLessThan(5);
   });
 });
+
+describe('driven wheels feel different', () => {
+  /** Through a corner, then full throttle: how far the tail comes out and the car turns, in degrees. */
+  const exit = (kind: CarClass, drive: CarSpecs['drive'], v: number, throttle = 1, device?: 'stick' | 'wheel', power = 330e3) => {
+    const c = make(kind, { drive, power }), hold = { steer: 0.8, device } as const;
+    launch(c, v);
+    until(c, hold, () => false, 1.2);
+    const from = c.heading;
+    let tail = 0;
+    until(c, { ...hold, throttle }, () => false, 1.5, () => { tail = Math.max(tail, -slideOf(c) * DEG); });
+    let after = 0;
+    until(c, { throttle: 0.3 }, () => false, 1.2);
+    until(c, {}, () => false, 0.4, () => { after = Math.max(after, Math.abs(slideOf(c)) * DEG); });
+    return { tail, turned: ((c.heading - from) * DEG + 720) % 360, after };
+  };
+  it('push wide with front-wheel drive, step out with rear-wheel drive and stay neutral with all four', () => {
+    for (const kind of ['sports', 'gt'] as const) for (const v of [20, 30]) {
+      const [front, all, rear] = (['FWD', 'AWD', 'RWD'] as const).map((d) => exit(kind, d, v));
+      rising([front!.tail, all!.tail, rear!.tail]);
+      expect(rear!.tail).toBeGreaterThan(all!.tail + 3);
+      expect(rear!.tail).toBeLessThan(13);
+      expect(front!.tail).toBeLessThan(3);
+      expect(front!.turned).toBeLessThan(all!.turned * 0.95);
+      for (const x of [front, all, rear]) expect(x!.after).toBeLessThan(4); // it comes back by itself
+    }
+  });
+  it('step out further the more of a pedal or trigger is used, and further than with keys', () => {
+    for (const device of ['stick', 'wheel'] as const) {
+      const tails = [0.4, 0.8, 1].map((t) => exit('sports', 'RWD', 20, t, device).tail);
+      rising(tails, 0.05);
+      expect(tails[2]).toBeGreaterThan(exit('sports', 'RWD', 20).tail * 1.15);
+      expect(tails[2]).toBeLessThan(20);
+    }
+  });
+  it('do not spin on keys whatever the pedals do in a corner, on tarmac and gravel', () => {
+    const gravel = flat({ kind: 'sand', grip: 0.8, drag: 0.03, valid: true });
+    for (const surface of [ground, gravel]) for (const kind of KINDS) for (const drive of ['FWD', 'AWD', 'RWD'] as const) for (const power of [1, 2]) for (const v of [15, 25, 40, 60]) for (const beat of [0.3, 0.7, 1.5]) {
+      const c = new CarPhysics(shape(TYPICAL[kind][1]), { ...TYPICAL[kind][0], class: kind, drive, power: TYPICAL[kind][0].power * power }, surface);
+      c.place(new THREE.Vector3(), 0);
+      launch(c, v);
+      let worst = 0;
+      // On and off the throttle and lifting in mid-corner, where engine braking and the turbo come in.
+      for (let i = 0; i < 6 && c.velocity.length() > 6; i++) until(c, { steer: 1, throttle: i % 2 ? 0 : 1 }, () => c.velocity.length() < 5, beat, () => { worst = Math.max(worst, Math.abs(slideOf(c)) * DEG); });
+      expect(worst, `${surface === gravel ? 'gravel' : 'road'} ${kind} ${drive} ${power} ${v} ${beat}`).toBeLessThan(surface === gravel ? 42 : 26);
+    }
+  });
+  it('take the split of all-wheel drive from the mod', () => {
+    const tail = (driveFront?: number) => { const c = make('sports', { power: 400e3, driveFront }); launch(c, 20); until(c, { steer: 0.8 }, () => false, 1.2); let most = 0; until(c, { steer: 0.8, throttle: 1 }, () => false, 1.5, () => { most = Math.max(most, -slideOf(c) * DEG); }); return most; };
+    expect(tail(0.2)).toBeGreaterThan(tail(0.6) + 0.5);
+  });
+});

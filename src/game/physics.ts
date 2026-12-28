@@ -24,6 +24,15 @@ const REAR_BIAS = 1.08;
 const LOCKED = 0.7;
 /** The same on a loose road, where the tail has to come round with less grip at the front to turn it. */
 const LOOSE_LOCKED = 0.5;
+/**
+ * Share of its sideways grip a wheel loses when it spins at full throttle, so that front-wheel drive pushes wide and
+ * rear-wheel drive steps out: easily at first, then less and less the further out it is, which is what makes it
+ * easy to catch. Keys only know full throttle, so there the tail keeps more of its grip. On loose ground every rear axle
+ * is like that of all-wheel drive: slides there have their own rules.
+ */
+const SPIN = { front: 0.24, all: 0.14, keys: 0.2, pedal: 0.3, caught: 0.1 };
+/** Front axle's part of the drive with all-wheel drive, and how firmly the differentials keep to it instead of following the grip. */
+const FRONT_DRIVE = 0.4, FIRM = 0.5;
 const caps = [0, 0, 0, 0];
 const MAX_REVERSE = 12;
 
@@ -139,6 +148,7 @@ export class CarPhysics {
   /** z is relative to the middle of the wheelbase */
   readonly cg: { front: number; height: number; z: number };
   private driven: boolean[];
+  private driveFront: number;
   private launchRpm: number;
   /** What the ground pushes back with, smoothed; drops over crests and rises in dips. */
   private support = G;
@@ -161,6 +171,7 @@ export class CarPhysics {
     const front = specs.frontWeight ?? (specs.drive === 'FWD' ? 0.6 : specs.drive === 'AWD' ? 0.54 : 0.48);
     this.cg = { front, height: specs.cgHeight ?? cg ?? clamp(shape.height * 0.4, 0.35, 0.7), z: shape.wheelbase * (front - 0.5) };
     this.driven = [0, 1, 2, 3].map((i) => (i < 2 ? specs.drive !== 'RWD' : specs.drive !== 'FWD'));
+    this.driveFront = specs.drive === 'FWD' ? 1 : specs.drive === 'RWD' ? 0 : clamp(specs.driveFront ?? FRONT_DRIVE, 0.2, 0.6);
     this.launchRpm = maxRpm * 0.5;
     const first = Math.min(0.5, 17 / topSpeed);
     const geared = specs.ratios?.map((r) => ((maxRpm / 60) * 2 * Math.PI * shape.radius[specs.drive === 'FWD' ? 0 : 1]) / r);
@@ -356,6 +367,9 @@ export class CarPhysics {
     const frontCap = caps[0]! + caps[1]!, rearCap = caps[2]! + caps[3]!, stop = brake * this.brakes * (frontCap + rearCap);
     // Off the throttle the engine holds the driven wheels back, more so in a low gear.
     const holding = Math.max(0, 1 - this.throttle * 5) * connected * this.coast * (0.3 + 0.7 * (this.rpm / specs.maxRpm)) * Math.min(2, Math.sqrt(this.gearTop.at(-1)! / this.gearTop[Math.max(0, this.gear - 1)]!));
+    const loosens = THREE.MathUtils.smoothstep(throttle, 0.3, 1), tail = specs.drive === 'RWD' ? SPIN[input.device ? 'pedal' : 'keys'] - SPIN.caught * THREE.MathUtils.smoothstep(slid, 0.6, 1.6) : SPIN.all;
+    // Differentials lock up on loose ground, and the handbrake leaves the front wheels to do all the work.
+    const firm = specs.drive === 'AWD' ? FIRM * (1 - rough) * rolls : 0;
     let push = 0, side = 0, turn = 0, stopping = 0, spin = 0;
     for (let i = 0; i < 4; i++) {
       const cap = caps[i]!, steered = i < 2;
@@ -377,15 +391,18 @@ export class CarPhysics {
         slips[i] = speed > 1 ? pull : 0;
         if (!part) continue;
       }
-      const own = this.peak * later(this.loose[i]!);
+      const own = this.peak * later(this.loose[i]!), axle = steered ? this.driveFront : 1 - this.driveFront;
       const wanted = curve(alpha / own) * (steered ? 1 : this.rear) * k;
 
       // A tyre has one budget for turning, driving and braking. Turning is served first (what traction
       // control and ABS do for a driver with only on/off keys), but flooring it still loosens the car.
       const spare = Math.sqrt(1 - (0.93 * Math.min(1, Math.abs(wanted))) ** 2);
-      const demand = this.driven[i]! ? (engine * cap) / drivenLoad : 0;
+      const split = THREE.MathUtils.lerp(cap / drivenLoad, (axle * cap) / (steered ? frontCap : rearCap), firm);
+      const demand = this.driven[i]! ? engine * split : 0;
       const fx = clamp(demand, -cap * spare, cap * spare);
-      if (this.driven[i]! && Math.abs(demand) > cap * spare) spin = Math.max(spin, Math.min(1, (Math.abs(demand) / (cap * spare) - 1) * 0.5));
+      let lost = 0;
+      if (this.driven[i]! && Math.abs(demand) > cap * spare) lost = Math.min(1, (Math.abs(demand) / (cap * spare) - 1) * 0.5);
+      spin = Math.max(spin, lost);
       // Brakes lean on the front axle and ease off the rear as the car slides, which keeps the tail behind.
       const bias = steered ? 1 : 0.8 - 0.6 * clamp((slid - 0.43) / 1.08, 0, 1);
       // ABS: no wheel is asked for more than it can hold.
@@ -394,7 +411,7 @@ export class CarPhysics {
       // Too weak to lock a wheel, whatever the engine: lifting tightens the line but never spins the car.
       const fe = this.driven[i]! ? Math.min(holding / drivenLoad, 0.25) * cap : 0;
       let lateral = Math.sqrt(1 - Math.min(0.9, (Math.abs(fx) * 0.8 + fb * (steered ? 0.78 : 0.25) + fe * 0.8) / cap) ** 2);
-      if (!steered && throttle > 0) lateral *= 1 - 0.14 * spin;
+      if (this.driven[i]!) lateral *= 1 - (steered ? SPIN.front * this.driveFront * (1 - this.loose[i]!) : THREE.MathUtils.lerp(tail, SPIN.all, this.loose[i]!)) * loosens * lost;
       const fy = -cap * wanted * lateral;
       const bx = steered ? fx * cos - fy * sin : fx, by = steered ? fx * sin + fy * cos : fy;
       push += bx * part;

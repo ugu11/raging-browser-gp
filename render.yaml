@@ -23,3 +23,5 @@ services:
         sync: false
       - key: S3_SECRET
         sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false

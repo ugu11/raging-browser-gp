@@ -122,8 +122,33 @@ function Admin() {
       {of(kind).length ? <ul class="mods">{of(kind).map((i) => <Row key={i.key} item={i} change={(c) => change(i.key, c)} remove={() => remove(i.key)} />)}</ul>
         : <p class="hint">{kind === 'car' ? 'No cars added yet. Players still have the Starter GT.' : 'No tracks added yet. Players still have the Starter Raceway.'}</p>}
     </section>)}
+    {items && <Drivers failed={failed} />}
     {dragging && <div class="drop"><p>Drop to add for everyone</p></div>}
   </main>;
+}
+
+interface DriverInfo { name: string; createdAt: number; times: number }
+/** Helps people who forgot their password, and cleans up the leaderboards. */
+function Drivers({ failed }: { failed: (e: unknown) => void }) {
+  const [on, setOn] = useState(false), [name, setName] = useState(''), [found, setFound] = useState<DriverInfo | null>(null), [password, setPassword] = useState(''), [note, setNote] = useState(''), [sure, setSure] = useState('');
+  useEffect(() => { void fetch(`${apiBase}/api/accounts`).then((r) => r.json()).then((r: { enabled?: boolean }) => setOn(r.enabled === true), () => {}); }, []);
+  if (!on) return null;
+  const run = async (method: string, driver: string, done: string, end = '', body?: unknown) => {
+    setSure(''); setNote('');
+    try { const d = await call<DriverInfo>(method, `drivers/${encodeURIComponent(driver)}${end}`, body); setFound(done === 'Account deleted' ? null : d); setNote(done); setPassword(''); }
+    catch (e) { if (e instanceof SignedOut) failed(e); else { if (method === 'GET') setFound(null); setNote((e as Error).message); } }
+  };
+  const twice = (id: string, text: string, go: () => void) => <button onBlur={() => setSure('')} onClick={() => (sure === id ? go() : setSure(id))}>{sure === id ? 'Really? Press again' : text}</button>;
+  return <section class="driver-tools">
+    <h2>Drivers</h2>
+    <form onSubmit={(e) => { e.preventDefault(); void run('GET', name, ''); }}><label class="field">Driver name<input value={name} required maxLength={20} onInput={(e) => setName(e.currentTarget.value)} /></label><button>Find</button></form>
+    {found && <>
+      <p><b>{found.name}</b> joined on {new Date(found.createdAt).toLocaleDateString()} and has times on {found.times} {found.times === 1 ? 'track' : 'tracks'}.</p>
+      <form onSubmit={(e) => { e.preventDefault(); void run('PATCH', found.name, 'Password set. Every device is signed out', '', { password }); }}><label class="field">New password<input value={password} required minLength={8} autocomplete="off" onInput={(e) => setPassword(e.currentTarget.value)} /></label><button>Set password</button></form>
+      <div class="row">{twice('times', 'Remove all times', () => void run('DELETE', found.name, 'Times removed', '/times'))}{twice('all', 'Delete account', () => void run('DELETE', found.name, 'Account deleted'))}</div>
+    </>}
+    {note && <p class="inline" role="status">{note}</p>}
+  </section>;
 }
 
 function Login({ note, done }: { note: string; done: () => void }) {

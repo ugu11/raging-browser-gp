@@ -4,9 +4,11 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import { createGzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
+import { Accounts } from './accounts.ts';
 import { Bucket } from './bucket.ts';
 import { Catalog } from './catalog.ts';
 import { ContentStore } from './content.ts';
+import { Firestore } from './firestore.ts';
 import { LobbyManager } from './lobby.ts';
 
 const env = process.env, MB = 1048576;
@@ -16,6 +18,7 @@ const data = resolve(env.DATA_DIR ?? join(import.meta.dirname, '../data'));
 const bucket = Bucket.fromEnv(env);
 const catalog = new Catalog(join(data, 'catalog'), env.ADMIN_PASSWORD ?? '', { file: Number(env.MAX_MOD_MB ?? 1024) * MB, total: Number(env.MAX_CATALOG_MB ?? 20480) * MB, cache: Number(env.CATALOG_CACHE_MB ?? 1024) * MB }, bucket);
 await catalog.open();
+const accounts = new Accounts(Firestore.fromEnv(env));
 const content = new ContentStore(join(data, 'shared'), lobbies, {
   file: Number(env.MAX_MOD_MB ?? 1024) * MB, total: Number(env.MAX_STORE_MB ?? 20480) * MB, ttl: Number(env.MOD_TTL_MINUTES ?? 60) * 60_000,
 }, (key) => catalog.pathOf(key));
@@ -46,6 +49,7 @@ const server = createServer(async (req, res) => {
       }
     }
     if (api) return await content.handle(req, res, api[1]!);
+    if (/^\/api\/(accounts|times|admin\/drivers)(\/|$)/.test(url.pathname)) return await accounts.handle(req, res, url, addressOf(req), () => catalog.signedIn(req));
     if (/^\/api\/(catalog|catalog-link|admin)(\/|$)/.test(url.pathname)) return await catalog.handle(req, res, url.pathname, addressOf(req));
     if (url.pathname === '/api/health') return void res.end('ok');
     if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405).end();
@@ -92,4 +96,5 @@ const port = Number(env.PORT ?? 8080);
 server.listen(port, () => {
   console.log(`Raging Browser GP on http://localhost:${port}`);
   console.log(catalog.enabled ? 'Admin page at /admin' : 'Admin page off: set ADMIN_PASSWORD (8 characters or more) to use it');
+  console.log(accounts.enabled ? 'Accounts and leaderboards in Firestore' : 'Accounts and leaderboards off: set FIREBASE_SERVICE_ACCOUNT to use them');
 });

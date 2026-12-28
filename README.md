@@ -18,7 +18,7 @@ Friends on your network can open `http://<your-ip>:8080`. To play over the inter
 
 ### On Render, free
 
-`render.yaml` describes the whole service. Push this repository to GitHub, then in Render choose **New**, **Blueprint** and pick it. Render asks for the admin password and the four bucket values (see [Keeping them in a bucket](#keeping-them-in-a-bucket)).
+`render.yaml` describes the whole service. Push this repository to GitHub, then in Render choose **New**, **Blueprint** and pick it. Render asks for the admin password, the four bucket values (see [Keeping them in a bucket](#keeping-them-in-a-bucket)) and the Firebase key (see [Accounts and leaderboards](#accounts-and-leaderboards)). Leave out what you do not want.
 
 A free service sleeps after 15 minutes without traffic and takes about a minute to wake. Open lobbies are lost when that happens. Render's free plan also includes little outbound traffic (5 GB a month when this was written), so set the bucket's CORS rules. Mods added on the admin page count once, on their way to the bucket. Mods players bring to a lobby themselves pass through the server for each driver.
 
@@ -58,6 +58,21 @@ Barriers, posts and other cars are solid. Glancing hits scrape along, and catchi
 ### Track limits
 
 Keep at least one wheel on the road or kerb. With all four off, the lap no longer counts as your best. In a race you get three warnings, then 5 seconds are added each time. You are not warned if another car touched you just before, if you reset with R, or if you lost a third of your speed without cutting the corner. A long shortcut does not count at all: press R to go back to where you left the track. The host can turn track limits off in the lobby.
+
+## Accounts and leaderboards
+
+Drivers can create an account with a name and a password. While they are signed in, their best valid lap on each track goes on its leaderboard, from practice and from races, along with the car they drove. Races with track limits switched off do not count. Every layout has its own board. Driving without an account works as before.
+
+Accounts and times are kept in Firestore. To turn them on:
+
+1. In the [Firebase console](https://console.firebase.google.com) create a project. Analytics is not needed.
+2. Open **Firestore Database** and choose **Create database**. Keep the name `(default)`, pick a location near your players and start in **production mode**. Only the game server talks to the database, so its rules can stay closed.
+3. Under **Project settings**, **Service accounts**, choose **Generate new private key**. This downloads a JSON file. It gives full access to the project: do not commit or share it.
+4. Set `FIREBASE_SERVICE_ACCOUNT` on the game server to the whole contents of that file, then restart it. In `.env`, put it between single quotes. It does not belong on Vercel.
+
+Passwords are stored as salted scrypt hashes. No e-mail address is asked for, so there is no reset link: on the admin page, under **Drivers**, you can set a new password, remove someone's times or delete an account. Drivers can delete their own account too.
+
+A track is recognised by the contents of the mod, so everyone needs the same version of it to share a board. The safest way is to add it on the admin page.
 
 ## Adding mods
 
@@ -135,6 +150,7 @@ Environment variables for the server. `npm start` also reads them from a `.env` 
 | `MAX_CATALOG_MB` | 20480 | Total for mods added on the admin page |
 | `MOD_TTL_MINUTES` | 60 | How long unused mods are kept |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_KEY_ID`, `S3_SECRET` | none | Bucket for the admin catalogue. Set all four or none |
+| `FIREBASE_SERVICE_ACCOUNT` | none | Turns on accounts and leaderboards. The service account key, as JSON |
 | `S3_REGION` | from the endpoint | Only if your provider asks for one |
 | `CATALOG_CACHE_MB` | 1024 | Disk used to cache mods from the bucket |
 | `ALLOWED_ORIGINS` | none | Comma-separated addresses the game is served from, when not this server |
@@ -145,16 +161,17 @@ Environment variables for the server. `npm start` also reads them from a `.env` 
 - `src/ac`: Assetto Corsa file formats, mod import, and turning models into merged geometry plus a collision tree
 - `src/game`: car physics (fixed 120 Hz), lap tracking, cameras, HUD, sound, rendering with automatic resolution scaling. Each browser works out its own half of a crash between two cars, and rivals are drawn where they are predicted to be right now
 - `src/admin.tsx`, `server/catalog.ts`: the admin page and the cars and tracks it manages
+- `server/accounts.ts`, `server/firestore.ts`: accounts, leaderboards and the database behind them
 - `src/net`, `server`, `shared`: lobbies, 30 Hz car state relay, mod transfer
 - `src/builtin.ts`: generates the starter car and track as real KN5 mods
 
-Each browser simulates its own car and reports its own laps, so races are built for friends, not for strangers who might cheat.
+Each browser simulates its own car and reports its own laps, so races and leaderboards are built for friends, not for strangers who might cheat.
 
 ## Tests
 
 ```sh
 npm test                          # formats, physics, laps, lobby server
 node test/bench.ts                # handling figures for three reference cars
-npm run build && npm run test:e2e # a whole race in two browsers, and the admin page (needs Chrome)
+npm run build && npm run test:e2e # a whole race in two browsers, the admin page and accounts (needs Chrome)
 npm run test:sound # renders and measures the sound, and writes samples to test/output (needs Chrome)
 ```

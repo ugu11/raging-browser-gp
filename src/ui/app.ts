@@ -5,8 +5,10 @@ import { importMods } from '../ac/import.ts';
 import { breathe, loadTrack, type Track } from '../ac/track.ts';
 import { BUILTIN_CAR, BUILTIN_TRACK } from '../builtin.ts';
 import { RaceSession, type Driver } from '../game/session.ts';
+import { clock } from '../game/hud.ts';
 import { Stage, type Quality } from '../game/stage.ts';
 import * as library from '../library.ts';
+import * as account from '../net/account.ts';
 import * as catalog from '../net/catalog.ts';
 import { NetClient } from '../net/client.ts';
 import { ContentSync } from '../net/content.ts';
@@ -20,7 +22,7 @@ const DEFAULTS: Saved = {
 const STORE = 'rbgp';
 const load = (): Saved => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) ?? '{}') }; } catch { return DEFAULTS; } };
 
-export type Dialog = 'cars' | 'tracks' | 'settings' | 'menu' | null;
+export type Dialog = 'cars' | 'tracks' | 'settings' | 'menu' | 'account' | 'board' | null;
 
 /** Application state and flow. Components read fields and call methods; `changed` re-renders. */
 export class App {
@@ -39,6 +41,8 @@ export class App {
   net: NetClient | null = null;
   sync: ContentSync | null = null;
   readonly stage: Stage;
+  /** Track whose leaderboard is open. */
+  boardTrack: TrackChoice = this.saved.track;
   private showroom: Showroom;
   private render: () => void;
   private models = new Map<string, Promise<CarModel>>();
@@ -59,6 +63,7 @@ export class App {
     addEventListener('beforeunload', (e) => { if (this.session && this.lobby) e.preventDefault(); });
   }
   async start() {
+    void account.check().then(() => this.changed());
     await library.dropOldBorrowed();
     await this.refresh();
     const known = () => this.cars.some((c) => c.key === this.saved.car.key) && this.tracks.some((c) => c.key === this.saved.track.key);
@@ -105,6 +110,20 @@ export class App {
     this.lastFrame = t;
     if (this.loadingRace) return; // leave the CPU to the loader
     if (this.session) this.session.update(dt); else this.showroom.update(dt);
+  }
+
+  // Account -------------------------------------------------------------------------------------
+  get accounts() { return account.enabled; }
+  get driver() { return account.me?.name; }
+  signedIn() { this.open(null); this.say(`Welcome, ${this.driver}`); }
+  async signOut() { const done = account.signOut(); this.open(null); await done; }
+  showBoard(t: TrackChoice) { this.boardTrack = t; this.open('board'); }
+  private async saveLap(track: TrackChoice, car: string, lap: number) {
+    if (!this.driver) return;
+    try {
+      const r = await account.addTime({ track, car, time: Math.round(lap * 1000) });
+      if (r.improved) this.say(`${clock(r.time / 1000)} saved. You are number ${r.rank} on ${track.name}`);
+    } catch (e) { this.say(`Lap not saved. ${(e as Error).message}`); }
   }
 
   // Preferences ---------------------------------------------------------------------------------
@@ -247,6 +266,8 @@ export class App {
       this.session.setSensitivity(this.saved.sensitivity);
       this.session.setRacingLine(this.saved.racingLine);
       this.session.onLine = (on) => { this.saved.racingLine = on; this.save(); this.changed(); };
+      const mine = drivers.find((d) => d.me)!;
+      this.session.onBest = (lap) => void this.saveLap(choice, mine.car.name, lap);
       this.stage.compile();
       return true;
     } catch (e) {
@@ -307,7 +328,7 @@ export class App {
       if (key === this.saved.car.key) this.chooseCar(this.cars[0]!);
       if (this.isHost && key === this.lobby?.settings.track.key) this.setLobby({ track: DEFAULTS.track });
     });
-    net.open(first(this.saved.name.trim() || 'Driver'));
+    net.open(first(this.driver ?? (this.saved.name.trim() || 'Driver')));
     this.changed();
   }
   private lobbyState(net: NetClient, s: LobbyState) {

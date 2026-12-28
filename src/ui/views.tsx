@@ -4,6 +4,7 @@ import { MAX_PLAYERS } from '../../shared/protocol.ts';
 import { isBuiltin } from '../builtin.ts';
 import { clock } from '../game/hud.ts';
 import type { Quality } from '../game/stage.ts';
+import { Account, Leaderboard } from './account.tsx';
 import type { App } from './app.ts';
 import { Outline } from './outline.tsx';
 
@@ -35,6 +36,8 @@ export function Root({ app }: P) {
     {app.dialog === 'cars' && <Garage app={app} kind="car" />}
     {app.dialog === 'tracks' && <Garage app={app} kind="track" />}
     {app.dialog === 'settings' && <Modal app={app} title="Settings"><Settings app={app} /></Modal>}
+    {app.dialog === 'account' && <Modal app={app} title="Your account"><Account app={app} /></Modal>}
+    {app.dialog === 'board' && <Modal app={app} title="Best laps" note={app.boardTrack.name}><Leaderboard app={app} track={app.boardTrack} /></Modal>}
     {app.dialog === 'menu' && <Modal app={app} title="Paused" note={app.lobby ? 'The race carries on while this is open.' : undefined}>
       <Settings app={app} />
       <div class="row">
@@ -61,7 +64,9 @@ function HudMount({ app }: P) {
 function Home({ app }: P) {
   const [code, setCode] = useState(app.inviteCode), [password, setPassword] = useState(''), [mode, setMode] = useState<'join' | 'create'>(app.inviteCode ? 'join' : 'create');
   return <>
-    <label class="field">Driver name<input value={app.saved.name} maxLength={20} placeholder="Driver" autocomplete="nickname" onInput={(e) => app.setName(e.currentTarget.value)} /></label>
+    {app.driver ? <div class="driver"><div><span>Driver</span><b>{app.driver}</b></div><button onClick={() => app.open('account')}>Account</button></div>
+      : <><label class="field">Driver name<input value={app.saved.name} maxLength={20} placeholder="Driver" autocomplete="nickname" onInput={(e) => app.setName(e.currentTarget.value)} /></label>
+        {app.accounts && <p class="hint"><button class="link" onClick={() => app.open('account')}>Sign in or create an account</button> to put your laps on the leaderboards.</p>}</>}
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected={mode === 'create'} onClick={() => setMode('create')}>New lobby</button>
       <button role="tab" aria-selected={mode === 'join'} onClick={() => setMode('join')}>Join a friend</button>
@@ -75,10 +80,13 @@ function Home({ app }: P) {
     <div class="solo">
       <h2>Practice alone</h2>
       <TrackRow app={app} choice={app.saved.track} onPick={() => app.open('tracks')} />
+      <Times app={app} track={app.saved.track} />
       <button class="wide" onClick={() => void app.practice()}>Drive</button>
     </div>
   </>;
 }
+
+const Times = ({ app, track }: P & { track: App['saved']['track'] }) => (app.accounts ? <button class="link times-link" onClick={() => app.showBoard(track)}>Best laps on this track</button> : null);
 
 function TrackRow({ app, choice, onPick }: P & { choice: App['saved']['track']; onPick?: () => void }) {
   const known = app.tracks.find((t) => t.key === choice.key);
@@ -109,6 +117,7 @@ function Lobby({ app }: P) {
     </li>)}</ul>
     <h2>Race</h2>
     <TrackRow app={app} choice={l.settings.track} onPick={host ? () => app.open('tracks') : undefined} />
+    <Times app={app} track={l.settings.track} />
     <div class="options">
       <span>Laps</span>
       {host ? <div class="stepper"><button aria-label="Fewer laps" disabled={l.settings.laps <= 1} onClick={() => app.setLobby({ laps: l.settings.laps - 1 })}>−</button><b>{l.settings.laps}</b><button aria-label="More laps" disabled={l.settings.laps >= 99} onClick={() => app.setLobby({ laps: l.settings.laps + 1 })}>+</button></div> : <b>{l.settings.laps}</b>}
@@ -134,6 +143,7 @@ function Results({ app }: P) {
       <div class="times"><b>{r.time === null ? 'Not finished' : i && first ? `+${(r.time - first).toFixed(3)}` : clock(r.time)}</b>{r.time !== null && r.penalty > 0 && <span>Includes +{r.penalty} s penalty</span>}<span class={r.bestLap === best ? 'fastest' : ''}>{r.bestLap === null ? 'No valid lap' : `Best ${clock(r.bestLap)}`}</span></div>
     </li>)}</ol>
     {app.isHost ? <button class="primary wide" onClick={() => app.net!.send({ t: 'back' })}>Back to lobby</button> : <p class="hint">Waiting for the host to open the next race</p>}
+    <Times app={app} track={l.settings.track} />
     <button class="link" onClick={() => app.leaveLobby()}>Leave lobby</button>
   </>;
 }

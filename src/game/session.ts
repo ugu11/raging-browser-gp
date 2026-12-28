@@ -52,6 +52,8 @@ export class RaceSession {
   private guide: RacingLine | null = null;
   /** The driver switched the racing line on or off with a key. */
   onLine: ((on: boolean) => void) | null = null;
+  /** The fastest valid lap so far, in seconds. Not called where track limits are off, because any lap would count. */
+  onBest: ((lap: number) => void) | null = null;
   private accumulator = 0;
   private time = 0;
   private sendTimer = 0;
@@ -207,6 +209,7 @@ export class RaceSession {
     const { tracker, link } = this, best = tracker.best;
     if (tracker.finished) this.hud.note(link ? 'Finished. Waiting for the others' : 'Finished');
     else if (lap === best && tracker.lapsValid.filter(Boolean).length > 1) this.hud.note('Best lap', 2.5);
+    if (lap === best && tracker.lapsValid.at(-1) && link?.limits !== false) this.onBest?.(lap);
     link?.lap(tracker.laps, best, tracker.lapTimes.reduce((a, b) => a + b, 0), tracker.finished, this.limits.penalty);
   }
 

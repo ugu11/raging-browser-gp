@@ -8,11 +8,11 @@ import { SPEC_LIMITS, type CatalogChange, type CatalogItem, type SpecChanges } f
 import { ASPIRATIONS, engineCode, ENGINES, type EngineSpecs } from '../src/ac/engine.ts';
 import { Pack } from '../src/ac/pack.ts';
 import type { Bucket } from './bucket.ts';
+import { clean, readJson } from './json.ts';
 import { HASH, receiveFile } from './receive.ts';
 
 const SESSION_MS = 12 * 3600_000, LOCKOUT_MS = 15 * 60_000, MAX_FAILURES = 8;
 const digest = (s: string) => createHash('sha256').update(s).digest();
-const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, max) : '');
 
 const INDEX = 'catalog/catalog.json', objectOf = (key: string) => `catalog/${key}`;
 
@@ -103,7 +103,7 @@ export class Catalog {
     try { await this.save(); }
     catch (e) { before ? this.items.set(key, before) : this.items.delete(key); throw e; }
   }
-  private signedIn(req: IncomingMessage) {
+  signedIn(req: IncomingMessage) {
     const until = this.sessions.get(/^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '');
     return !!until && until > Date.now();
   }
@@ -193,14 +193,6 @@ export class Catalog {
       if (req.complete) fail(400, `Upload failed: ${(e as Error).message}`);
     } finally { this.incoming -= size; }
   }
-}
-
-async function readJson(req: IncomingMessage): Promise<unknown> {
-  let text = '';
-  for await (const chunk of req) { text += chunk; if (text.length > 200_000) throw new Error('too long'); }
-  const v = JSON.parse(text);
-  if (!v || typeof v !== 'object') throw new Error('not an object');
-  return v;
 }
 
 /** Only the engines the admin page offers, so nothing odd reaches the sound code. */

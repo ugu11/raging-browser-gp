@@ -3,10 +3,12 @@ export const MAX_PLAYERS = 12;
 export const CODE_LENGTH = 6;
 export const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 export const SEND_HZ = 30;
+/** Each penalty for exceeding track limits. */
+export const PENALTY_SECONDS = 5;
 
 export interface CarChoice { key: string; name: string; skin?: string }
 export interface TrackChoice { key: string; layout: string; name: string }
-export interface Settings { track: TrackChoice; laps: number; collisions: boolean }
+export interface Settings { track: TrackChoice; laps: number; collisions: boolean; limits: boolean }
 export interface Player {
   id: string;
   slot: number;
@@ -19,7 +21,8 @@ export interface Player {
   /** in the current race */
   racing: boolean;
 }
-export interface Result { id: string; name: string; car: string; time: number | null; bestLap: number | null; laps: number }
+/** `time` includes the penalty. `bestLap` is null when no lap counted. */
+export interface Result { id: string; name: string; car: string; time: number | null; bestLap: number | null; laps: number; penalty: number }
 export interface LobbyState {
   code: string;
   hostId: string;
@@ -44,7 +47,8 @@ export type ClientMessage =
   | { t: 'kick'; id: string }
   | { t: 'start' }
   | { t: 'gridded' }
-  | { t: 'lap'; laps: number; best: number; total: number; finished: boolean }
+  /** `best` is left out while every lap was invalid. `penalty` is in seconds and not part of `total`. */
+  | { t: 'lap'; laps: number; best?: number; total: number; finished: boolean; penalty?: number }
   | { t: 'back' }
   | { t: 'ping'; at: number };
 

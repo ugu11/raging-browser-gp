@@ -333,9 +333,10 @@ export class App {
     const ok = await this.enter(({ track, drivers }) => new RaceSession(this.stage, track, drivers, s.settings.laps, {
       now: () => net.now(),
       sendState: (b) => net.sendState(b),
-      lap: (laps, best, total, finished) => net.send({ t: 'lap', laps, best, total, finished }),
+      lap: (laps, best, total, finished, penalty) => net.send({ t: 'lap', laps, best, total, finished, penalty }),
       startAt: () => this.lobby?.startAt ?? null,
       collisions: s.settings.collisions,
+      limits: s.settings.limits !== false,
       offline: (slot) => this.lobby?.players.find((p) => p.slot === slot)?.connected === false,
       status: () => `${Math.round(net.rtt)} ms`,
     }, this.saved.volume, () => this.open('menu')), racers, s.settings.track);

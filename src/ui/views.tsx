@@ -90,7 +90,7 @@ function TrackRow({ app, choice, onPick }: P & { choice: App['saved']['track']; 
 }
 
 function Lobby({ app }: P) {
-  const l = app.lobby!, me = app.self, host = app.isHost, sync = app.sync!;
+  const l = app.lobby!, me = app.self, host = app.isHost, sync = app.sync!, limits = l.settings.limits !== false;
   const [copied, setCopied] = useState(false);
   const link = `${location.origin}/#${l.code}`;
   const waiting = l.players.filter((p) => p.id !== l.hostId && !p.ready && p.connected).length;
@@ -114,6 +114,8 @@ function Lobby({ app }: P) {
       {host ? <div class="stepper"><button aria-label="Fewer laps" disabled={l.settings.laps <= 1} onClick={() => app.setLobby({ laps: l.settings.laps - 1 })}>−</button><b>{l.settings.laps}</b><button aria-label="More laps" disabled={l.settings.laps >= 99} onClick={() => app.setLobby({ laps: l.settings.laps + 1 })}>+</button></div> : <b>{l.settings.laps}</b>}
       <span>Car contact</span>
       {host ? <button class="switch" role="switch" aria-checked={l.settings.collisions} onClick={() => app.setLobby({ collisions: !l.settings.collisions })}>{l.settings.collisions ? 'On' : 'Off'}</button> : <b>{l.settings.collisions ? 'On' : 'Off'}</b>}
+      <span>Track limits</span>
+      {host ? <button class="switch" role="switch" aria-label="Track limits" aria-checked={limits} onClick={() => app.setLobby({ limits: !limits })}>{limits ? 'On' : 'Off'}</button> : <b>{limits ? 'On' : 'Off'}</b>}
     </div>
     {sync.uploading && <p class="hint">Sending your mod to the lobby</p>}
     {l.phase === 'race' ? <p class="hint">A race is under way. You can join the next one.</p> : host
@@ -129,7 +131,7 @@ function Results({ app }: P) {
     <h2>Results <span>{l.settings.track.name}</span></h2>
     <ol class="results">{l.results.map((r, i) => <li key={r.id} class={r.id === app.net?.id ? 'me' : ''}>
       <i>{i + 1}</i><div><b>{r.name}</b><span>{r.car}</span></div>
-      <div class="times"><b>{r.time === null ? 'Not finished' : i && first ? `+${(r.time - first).toFixed(3)}` : clock(r.time)}</b><span class={r.bestLap === best ? 'fastest' : ''}>Best {clock(r.bestLap)}</span></div>
+      <div class="times"><b>{r.time === null ? 'Not finished' : i && first ? `+${(r.time - first).toFixed(3)}` : clock(r.time)}</b>{r.time !== null && r.penalty > 0 && <span>Includes +{r.penalty} s penalty</span>}<span class={r.bestLap === best ? 'fastest' : ''}>{r.bestLap === null ? 'No valid lap' : `Best ${clock(r.bestLap)}`}</span></div>
     </li>)}</ol>
     {app.isHost ? <button class="primary wide" onClick={() => app.net!.send({ t: 'back' })}>Back to lobby</button> : <p class="hint">Waiting for the host to open the next race</p>}
     <button class="link" onClick={() => app.leaveLobby()}>Leave lobby</button>

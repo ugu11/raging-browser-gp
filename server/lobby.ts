@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { CODE_LENGTH, CODE_RE, MAX_PLAYERS, SEND_HZ, STATE_BYTES, type CarChoice, type ClientMessage, type LobbyState, type Player, type Result, type ServerMessage, type Settings } from '../shared/protocol.ts';
+import { CODE_LENGTH, CODE_RE, MAX_PLAYERS, PENALTY_SECONDS, SEND_HZ, STATE_BYTES, type CarChoice, type ClientMessage, type LobbyState, type Player, type Result, type ServerMessage, type Settings } from '../shared/protocol.ts';
 
 export interface Socket { send(data: string | Uint8Array): void; close(): void; buffered(): number }
 
@@ -13,6 +13,7 @@ interface Member extends Player {
   laps: number;
   best: number | null;
   total: number | null;
+  penalty: number;
   latest: Uint8Array | null;
   dropTimer?: ReturnType<typeof setTimeout>;
 }
@@ -33,7 +34,7 @@ function cleanSettings(s: unknown): Settings | null {
   const laps = Math.round(Number(v.laps));
   return {
     track: { key: v.track.key, layout: text(v.track.layout, 120), name: text(v.track.name, 80) || 'Track' },
-    laps: laps >= 1 && laps <= 99 ? laps : 3, collisions: v.collisions !== false,
+    laps: laps >= 1 && laps <= 99 ? laps : 3, collisions: v.collisions !== false, limits: v.limits !== false,
   };
 }
 
@@ -41,7 +42,7 @@ export class Lobby {
   readonly code: string;
   readonly members: Member[] = [];
   phase: LobbyState['phase'] = 'lobby';
-  settings: Settings = { track: { key: 'builtin-track', layout: '', name: 'Starter Raceway' }, laps: 3, collisions: true };
+  settings: Settings = { track: { key: 'builtin-track', layout: '', name: 'Starter Raceway' }, laps: 3, collisions: true, limits: true };
   private password: Buffer | null;
   private hostId = '';
   private startAt: number | null = null;
@@ -69,7 +70,7 @@ export class Lobby {
     for (let n = 2, base = name; this.members.some((m) => m.name === name); n++) name = `${base} ${n}`;
     const m: Member = {
       id: randomBytes(6).toString('hex'), token: randomBytes(24).toString('hex'), slot, name, car, socket,
-      ready: false, connected: true, loading: 0, racing: false, gridded: false, laps: 0, best: null, total: null, latest: null,
+      ready: false, connected: true, loading: 0, racing: false, gridded: false, laps: 0, best: null, total: null, latest: null, penalty: 0,
     };
     this.members.push(m);
     this.hostId ||= m.id;
@@ -148,10 +149,14 @@ export class Lobby {
         return;
       case 'gridded': m.gridded = true; this.checkGrid(); return;
       case 'lap': {
-        const laps = Number(msg.laps), best = Number(msg.best), total = Number(msg.total);
-        if (this.phase !== 'race' || !m.racing || m.total !== null || !(laps > m.laps) || !(best > 0) || !(total > 0)) return;
+        const laps = Number(msg.laps), total = Number(msg.total), { best = null, penalty = 0 } = msg;
+        if (this.phase !== 'race' || !m.racing || m.total !== null || !(laps > m.laps) || !(total > 0)) return;
+        if (best !== null && !(typeof best === 'number' && best > 0)) return;
+        // Penalties come in whole steps and are never taken back.
+        if (typeof penalty !== 'number' || !Number.isInteger(penalty / PENALTY_SECONDS) || penalty < m.penalty || penalty > 3600) return;
         m.laps = Math.floor(laps);
-        m.best = best;
+        m.best = best ?? m.best;
+        m.penalty = this.settings.limits ? penalty : 0;
         if (msg.finished === true) m.total = total;
         this.checkFinished();
         break;
@@ -167,7 +172,7 @@ export class Lobby {
     this.phase = 'race';
     this.startAt = null;
     this.results = [];
-    for (const m of this.members) Object.assign(m, { racing: m.connected, gridded: false, ready: false, laps: 0, best: null, total: null, latest: null });
+    for (const m of this.members) Object.assign(m, { racing: m.connected, gridded: false, ready: false, laps: 0, best: null, total: null, latest: null, penalty: 0 });
     this.broadcast();
     for (const m of this.members) if (m.racing) this.tell(m, { t: 'race' });
     this.raceTimer = setTimeout(() => this.lightsOn(), timing.gridWaitMs);
@@ -194,9 +199,10 @@ export class Lobby {
   }
   private finish() {
     const progress = (m: Member) => (m.latest ? new DataView(m.latest.buffer, m.latest.byteOffset).getFloat32(38, true) || 0 : 0);
+    const time = (m: Member) => (m.total === null ? null : m.total + m.penalty);
     this.results = this.members.filter((m) => m.racing)
-      .sort((a, b) => (a.total ?? Infinity) - (b.total ?? Infinity) || b.laps - a.laps || progress(b) - progress(a))
-      .map((m) => ({ id: m.id, name: m.name, car: m.car.name, time: m.total, bestLap: m.best, laps: m.laps }));
+      .sort((a, b) => (time(a) ?? Infinity) - (time(b) ?? Infinity) || b.laps - a.laps || progress(b) - progress(a))
+      .map((m) => ({ id: m.id, name: m.name, car: m.car.name, time: time(m), bestLap: m.best, laps: m.laps, penalty: m.penalty }));
     this.stopRace();
     this.phase = 'results';
     for (const m of this.members) m.racing = false;

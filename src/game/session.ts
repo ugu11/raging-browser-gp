@@ -10,6 +10,7 @@ import { RemoteCar } from './remote.ts';
 import { SkidMarks } from './skid.ts';
 import { Sound } from './audio.ts';
 import type { Stage } from './stage.ts';
+import { TrackLimits } from './limits.ts';
 import { LapTracker } from './tracker.ts';
 import { CarView } from './view.ts';
 
@@ -17,9 +18,10 @@ export interface Driver { slot: number; name: string; model: CarModel; me: boole
 export interface OnlineLink {
   now(): number;
   sendState(b: ArrayBuffer): void;
-  lap(laps: number, best: number, total: number, finished: boolean): void;
+  lap(laps: number, best: number | undefined, total: number, finished: boolean, penalty: number): void;
   startAt(): number | null;
   collisions: boolean;
+  limits: boolean;
   offline(slot: number): boolean;
   status(): string;
 }
@@ -31,6 +33,7 @@ export class RaceSession {
   readonly hud: Hud;
   readonly car: CarPhysics;
   readonly tracker: LapTracker;
+  readonly limits: TrackLimits;
   private stage: Stage;
   private track: Track;
   private me: Driver;
@@ -61,6 +64,7 @@ export class RaceSession {
     this.car.place(spawn.position, spawn.heading);
     this.view = new CarView(this.me.model);
     this.tracker = new LapTracker(track, spawn, laps);
+    this.limits = new TrackLimits(track, this.tracker, !link ? 'lap' : link.limits ? 'race' : 'off');
     stage.scene.add(track.group, this.view.root, this.skids.mesh);
     for (const d of drivers) {
       if (d.me) continue;
@@ -87,6 +91,7 @@ export class RaceSession {
 
   private reset() {
     const s = this.tracker.respawn();
+    this.limits.reset();
     contact.copy(s.position).y += 0.15;
     this.car.place(contact, s.heading);
     this.airborne = 0;
@@ -114,7 +119,7 @@ export class RaceSession {
   }
 
   update(dt: number) {
-    const { car, tracker, link, track } = this;
+    const { car, tracker, limits, link, track } = this;
     this.countdown();
     const now = link ? link.now() : 0;
     for (const r of this.remotes.values()) r.update(now, dt);
@@ -126,9 +131,14 @@ export class RaceSession {
       this.accumulator -= STEP;
       if (!controls) { car.step({ throttle: 0, brake: 0, steer: 0, handbrake: true }); continue; }
       car.step(controls === COAST && car.forwardSpeed < 2 ? { ...COAST, brake: 0, handbrake: true } : controls);
-      if (link?.collisions) for (const r of this.remotes.values()) collideCars(car, r.ahead);
+      if (link?.collisions) {
+        contact.copy(car.velocity);
+        for (const r of this.remotes.values()) collideCars(car, r.ahead);
+        if (!contact.equals(car.velocity)) limits.touched();
+      }
       this.time += STEP;
-      const lap = tracker.update(car.position, car.heading, car.velocity.length(), car.surface.kind === 'road' || car.surface.kind === 'kerb', this.time);
+      const lap = limits.step(car, this.time, STEP);
+      if (limits.note) { this.hud.note(limits.note, 2.5); limits.note = ''; }
       if (lap !== null) this.lapDone(lap);
       this.airborne = car.grounded ? 0 : this.airborne + STEP;
       if (this.airborne > 3.5) this.reset(); // fell off the world
@@ -154,10 +164,10 @@ export class RaceSession {
     for (const [slot, r] of this.remotes) standings.push({ name: r.name, me: false, progress: r.state?.progress ?? -1, x: r.position.x, z: r.position.z, done: !!tracker.totalLaps && (r.state?.progress ?? 0) >= tracker.totalLaps, offline: !!link?.offline(slot) });
     this.hud.slow(performance.now(), {
       lap: tracker.laps + 1, total: tracker.totalLaps, current: this.started && !tracker.finished ? this.time - tracker.lapStart : null,
-      last: tracker.lapTimes.at(-1), best: tracker.lapTimes.length ? Math.min(...tracker.lapTimes) : undefined, standings, online: !!link, net: `${this.stage.fps} fps${link ? `  ${link.status()}` : ''}`,
+      last: tracker.lapTimes.at(-1), best: tracker.best, valid: tracker.lapValid, lastValid: tracker.lapsValid.at(-1) !== false, warnings: limits.warnings, penalty: limits.penalty, standings, online: !!link, net: `${this.stage.fps} fps${link ? `  ${link.status()}` : ''}`,
     });
     if (this.started && !tracker.finished) {
-      const warn = tracker.lost ? 'Off the course. Press R to return' : tracker.wrongWay ? 'Wrong way' : '';
+      const warn = tracker.lost ? 'Off the course. Press R to return' : tracker.cut ? 'Shortcut. Press R to go back' : tracker.wrongWay ? 'Wrong way' : '';
       if (warn !== this.warning) { this.warning = warn; this.hud.note(warn); }
     }
     this.stage.render(dt, this.pos);
@@ -165,10 +175,10 @@ export class RaceSession {
   private warning = '';
 
   private lapDone(lap: number) {
-    const { tracker, link } = this, best = Math.min(...tracker.lapTimes);
+    const { tracker, link } = this, best = tracker.best;
     if (tracker.finished) this.hud.note(link ? 'Finished. Waiting for the others' : 'Finished');
-    else if (lap === best && tracker.laps > 1) this.hud.note('Best lap', 2.5);
-    link?.lap(tracker.laps, best, tracker.lapTimes.reduce((a, b) => a + b, 0), tracker.finished);
+    else if (lap === best && tracker.lapsValid.filter(Boolean).length > 1) this.hud.note('Best lap', 2.5);
+    link?.lap(tracker.laps, best, tracker.lapTimes.reduce((a, b) => a + b, 0), tracker.finished, this.limits.penalty);
   }
 
   private effects(speed: number) {

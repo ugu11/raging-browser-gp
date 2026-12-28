@@ -6,7 +6,7 @@ import { CAMERAS, CameraRig } from './camera.ts';
 import { Hud, type Standing } from './hud.ts';
 import { Input } from './input.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
-import { RemoteCar } from './remote.ts';
+import { RemoteCar, RESET_GRACE } from './remote.ts';
 import { SkidMarks } from './skid.ts';
 import { Sound } from './audio.ts';
 import type { Stage } from './stage.ts';
@@ -89,6 +89,7 @@ export class RaceSession {
     const s = this.tracker.respawn();
     contact.copy(s.position).y += 0.15;
     this.car.place(contact, s.heading);
+    this.car.untouchable = RESET_GRACE;
     this.airborne = 0;
     this.rig.snap();
   }
@@ -126,7 +127,7 @@ export class RaceSession {
       this.accumulator -= STEP;
       if (!controls) { car.step({ throttle: 0, brake: 0, steer: 0, handbrake: true }); continue; }
       car.step(controls === COAST && car.forwardSpeed < 2 ? { ...COAST, brake: 0, handbrake: true } : controls);
-      if (link?.collisions) for (const r of this.remotes.values()) collideCars(car, r.ahead);
+      if (link?.collisions) for (const r of this.remotes.values()) collideCars(car, r.ahead, -this.accumulator); // this step is that long before `now`
       this.time += STEP;
       const lap = tracker.update(car.position, car.heading, car.velocity.length(), car.surface.kind === 'road' || car.surface.kind === 'kerb', this.time);
       if (lap !== null) this.lapDone(lap);
@@ -145,7 +146,7 @@ export class RaceSession {
     if (link && this.sendTimer >= 1 / SEND_HZ) {
       this.sendTimer %= 1 / SEND_HZ;
       const p = car.position, q = car.rotation, v = car.velocity;
-      link.sendState(encodeState({ time: now, x: p.x, y: p.y, z: p.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, vx: v.x, vy: v.y, vz: v.z, steer: car.steerAngle, rpm: car.rpm, gear: car.gear, braking: car.braking, sliding: car.sliding > 0.4, throttle: car.throttle > 0, progress: tracker.progress }));
+      link.sendState(encodeState({ time: now - this.accumulator * 1000, x: p.x, y: p.y, z: p.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, vx: v.x, vy: v.y, vz: v.z, steer: car.steerAngle, rpm: car.rpm, gear: car.gear, braking: car.braking, sliding: car.sliding > 0.4, throttle: car.throttle > 0, progress: tracker.progress }));
     }
     if ((this.lodTimer += dt) > 0.25) { this.lodTimer = 0; track.updateLods(this.stage.camera.position); }
 

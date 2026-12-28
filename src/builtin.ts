@@ -104,6 +104,7 @@ export function buildBuiltinTrack(): Pack {
   }
 
   // Scenery: rolling ground that stays under the verge near the road, and trees beyond the barrier.
+  // Whatever looks solid has a name starting with a digit, which is how Assetto Corsa tells what can be hit.
   const nearest = (x: number, z: number) => {
     let d = Infinity, y = 0;
     for (let i = 0; i < count; i += 3) { const p = pts[i]!, e = (p.x - x) ** 2 + (p.z - z) ** 2; if (e < d) { d = e; y = p.y; } }
@@ -120,8 +121,8 @@ export function buildBuiltinTrack(): Pack {
   for (let gx = 0; gx < 62; gx++) for (let gz = 0; gz < 62; gz++) {
     ground.quad(corner(gx, gz), corner(gx, gz + 1), corner(gx + 1, gz + 1), corner(gx + 1, gz), [gx * 1.5, gz * 1.5, gx * 1.5, gz * 1.5 + 1.5, gx * 1.5 + 1.5, gz * 1.5 + 1.5, gx * 1.5 + 1.5, gz * 1.5]);
   }
-  meshes.push(ground.mesh('terrain', 1, { castShadows: false }));
-  const trees = new Geo();
+  meshes.push(ground.mesh('1GRASS_terrain', 1, { castShadows: false }));
+  const trees = new Geo(), trunks = new Geo();
   let seed = 11;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 700; i++) {
@@ -132,8 +133,10 @@ export function buildBuiltinTrack(): Pack {
       const a0 = (k / 6) * 6.283, a1 = ((k + 1) / 6) * 6.283, tip: V = [x, y + h * top, z];
       trees.quad([x + Math.sin(a0) * h * r, y + base, z + Math.cos(a0) * h * r], [x + Math.sin(a1) * h * r, y + base, z + Math.cos(a1) * h * r], tip, tip);
     }
+    const t = 0.02 * h + 0.08, foot: V[] = [[x + t, y - 0.7, z + t], [x + t, y - 0.7, z - t], [x - t, y - 0.7, z - t], [x - t, y - 0.7, z + t]];
+    for (let k = 0; k < 4; k++) { const [a, b] = [foot[k]!, foot[(k + 1) % 4]!]; trunks.quad(a, b, [b[0], y + 1.6, b[2]], [a[0], y + 1.6, a[2]]); }
   }
-  meshes.push(trees.mesh('trees', 4));
+  meshes.push(trees.mesh('trees', 4), trunks.mesh('1TRUNKS', 5));
   const gantry = new Geo(), stand = new Geo();
   const p0 = pts[0]!, l0 = left[0]!, local = (p: V): V => [p0.x + l0.x * p[0] + -l0.z * p[2], p0.y + p[1], p0.z + l0.z * p[0] + l0.x * p[2]];
   gantry.box(8.2, -0.2, -0.3, 8.8, 6, 0.3, local);
@@ -141,10 +144,10 @@ export function buildBuiltinTrack(): Pack {
   gantry.box(-8.8, 5, -0.4, 8.8, 6.4, 0.4, local);
   for (let k = 0; k < 6; k++) stand.box(-22 - k * 1.6, -1.2, -80, -20.4 - k * 1.6, 0.6 + k * 0.9, 20, local);
   stand.box(-31, 9, -80, -21, 9.3, 20, local);
-  meshes.push(gantry.mesh('gantry', 5), stand.mesh('stand', 3));
+  meshes.push(gantry.mesh('1GANTRY', 6), stand.mesh('1STAND', 3));
   const line = new Geo();
   line.floor(at(0, HALF, 0.015), local([HALF, 0.015, 1.2]), local([-HALF, 0.015, 1.2]), at(0, -HALF, 0.015), [0, 0, 0, 1, 8, 1, 8, 0]);
-  meshes.push(line.mesh('startline', 5, { castShadows: false }));
+  meshes.push(line.mesh('startline', 6, { castShadows: false }));
 
   const marker = (name: string, p: V, heading: number): NodeInput => ({ name, matrix: new THREE.Matrix4().makeRotationY(heading).setPosition(...p).elements });
   const nodes: NodeInput[] = [marker('AC_TIME_0_L', at(0, 10, 0), 0), marker('AC_TIME_0_R', at(0, -10, 0), 0)];
@@ -160,8 +163,9 @@ export function buildBuiltinTrack(): Pack {
     { name: 'kerb.dds', data: texture(32, (_u, v, n) => (v < 0.5 ? [196 + n * 16, 44, 36] : grey(226 + n * 16))) },
     { name: 'wall.dds', data: texture(64, (u, v, n) => (v < 0.22 ? (u < 0.5 ? [236, 190, 24] : [30, 32, 36]) : grey(172 + n * 18))) },
     { name: 'tree.dds', data: texture(32, (_u, v, n) => [48 + v * 34 + n * 14, 78 + v * 34 + n * 18, 44 + v * 12]) },
+    { name: 'trunk.dds', data: texture(16, (_u, _v, n) => [86 + n * 26, 66 + n * 20, 48 + n * 16]) },
     { name: 'check.dds', data: texture(32, (u, v) => ((u < 0.5) === (v < 0.5) ? grey(240) : grey(28))) },
-  ], [material('road', 'road.dds'), material('grass', 'grass.dds'), material('kerb', 'kerb.dds'), material('wall', 'wall.dds'), material('tree', 'tree.dds'), material('check', 'check.dds')],
+  ], [material('road', 'road.dds'), material('grass', 'grass.dds'), material('kerb', 'kerb.dds'), material('wall', 'wall.dds'), material('tree', 'tree.dds'), material('trunk', 'trunk.dds'), material('check', 'check.dds')],
   { name: 'raceway', children: [...meshes, ...nodes] });
 
   return Pack.build({ kind: 'track', id: 'raceway', name: 'Starter Raceway', layouts: [{ id: '', name: 'Starter Raceway', length: `${(curve.getLength() / 1000).toFixed(1)} km` }] },

@@ -186,6 +186,7 @@ export class RaceSession {
     const { car, sound } = this, loose = car.surface.kind === 'grass' || car.surface.kind === 'sand';
     sound.engine('me', this.me.model, { rpm: car.rpm, throttle: car.throttle, gear: car.gear, speed, level: 0.8, far: 0, pan: 0, doppler: 1, sliding: false });
     sound.tyres(car, car.velocity.length());
+    sound.scrape(car.scrape);
     if (car.impact > 1.5) { sound.hit(car.impact); this.rig.bump(car.impact); }
     car.impact = 0;
     across.set(1, 0, 0).applyQuaternion(this.rot);

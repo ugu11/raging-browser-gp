@@ -63,7 +63,7 @@ Mods are stored in your browser. When you use one in a lobby it is sent to the s
 Set `ADMIN_PASSWORD` (8 characters or more) on the server and open `/admin`. Cars and tracks added there appear for every player, marked **From this server**, and are downloaded the first time someone uses them. You can also:
 
 - rename cars, tracks and layouts
-- change a car's power, weight, top speed, tyre grip, driven wheels and road or race type
+- change a car's power, weight, top speed, tyre grip, driven wheels, road or race type and engine sound
 - hide something without losing it, or delete it
 
 The files and changes live in a bucket if you set one up (below), otherwise in `DATA_DIR/catalog`. Without a bucket, `DATA_DIR` must be on a disk that survives restarts and deployments, and many hosts wipe theirs. Use HTTPS, or the password travels in the clear. Everything visible there can be downloaded by anyone who can open the game, so only add mods whose authors allow it.
@@ -89,11 +89,13 @@ What is read from a mod:
 | --- | --- |
 | Models | KN5 versions 4 to 6, with DDS, PNG and JPG textures |
 | Tracks | Layouts (`models_*.ini`), surfaces (including which count as track), grid slots, timing gates, the AI line for laps and the minimap |
-| Cars | Liveries, wheels, and power curve, weight, top speed and class from `ui_car.json`. From an unpacked `data` folder also gear ratios, drive layout, tyre grip, weight balance and centre of gravity |
+| Cars | Liveries, wheels, and power curve, weight, top speed and class from `ui_car.json`. From an unpacked `data` folder also gear ratios, drive layout, tyre grip, weight balance and centre of gravity. The engine type (cylinders, layout, turbo) comes from its text and `engine.ini`, and shapes its sound |
 
 As in Assetto Corsa, only track meshes whose name starts with a digit can be hit.
 
-Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_car.json` are used instead), FMOD sound (engine sound is synthesised), animations, and Custom Shaders Patch extras. Normal maps are ignored to keep things fast.
+Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_car.json` are used instead), FMOD sound banks (see below), animations, and Custom Shaders Patch extras. Normal maps are ignored to keep things fast.
+
+Each car's engine sound is synthesised from its type. To use recordings instead, put loops in the mod as `sfx/engine_<rpm>.wav` (or `.ogg`, `.mp3`), up to 8 files and 6 MB.
 
 ## Graphics
 
@@ -140,4 +142,5 @@ Each browser simulates its own car and reports its own laps, so races are built 
 npm test                          # formats, physics, laps, lobby server
 node test/bench.ts                # handling figures for three reference cars
 npm run build && npm run test:e2e # a whole race in two browsers, and the admin page (needs Chrome)
+npm run test:sound # renders and measures the sound, and writes samples to test/output (needs Chrome)
 ```

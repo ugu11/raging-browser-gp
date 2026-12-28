@@ -21,14 +21,20 @@ export interface Character {
   cg?: number;
   /** Degrees the body leans per g, and the most it does: sideways, then under braking and power. */
   roll: [number, number]; dive: [number, number];
+  /** Braking force as a share of what the tyres could take, and the front axle's part of it. */
+  brakes: number; brakeFront: number;
+  /** Engine braking at full revs in top gear, m/s². */
+  coast: number;
+  /** Seconds without drive while changing up. */
+  shift: number;
 }
 
 export const CLASSES: Record<CarClass, Character> = {
-  road: { label: 'Road car', race: false, wings: 0.06, full: 1, peak: 9, yaw: 1.85, mass: 1300, wheelbase: 2.6, roll: [4, 5.5], dive: [1.8, 2.4] },
-  sports: { label: 'Sports car', race: false, wings: 0.25, full: 1, peak: 8.6, yaw: 1.85, mass: 1300, wheelbase: 2.6, roll: [3.1, 4.5], dive: [1.4, 1.9] },
-  gt: { label: 'GT or touring race car', race: true, grip: 1.55, wings: 2, full: 280, peak: 8.2, yaw: 1.95, mass: 1300, wheelbase: 2.7, cg: 0.38, roll: [0.7, 1.5], dive: [0.55, 1] },
-  prototype: { label: 'Prototype', race: true, grip: 1.6, wings: 3.5, full: 420, peak: 7, yaw: 1.5, mass: 950, wheelbase: 3, cg: 0.3, roll: [0.38, 1.1], dive: [0.35, 0.7] },
-  formula: { label: 'Formula car', race: true, grip: 1.7, wings: 4.6, full: 650, peak: 6.2, yaw: 1.2, mass: 720, wheelbase: 3.3, cg: 0.28, roll: [0.22, 0.9], dive: [0.2, 0.6] },
+  road: { label: 'Road car', race: false, wings: 0.06, full: 1, peak: 9, yaw: 1.85, mass: 1300, wheelbase: 2.6, roll: [4, 5.5], dive: [1.8, 2.4], brakes: 0.9, brakeFront: 0.74, coast: 0.7, shift: 0.2 },
+  sports: { label: 'Sports car', race: false, wings: 0.25, full: 1, peak: 8.6, yaw: 1.85, mass: 1300, wheelbase: 2.6, roll: [3.1, 4.5], dive: [1.4, 1.9], brakes: 0.92, brakeFront: 0.68, coast: 0.8, shift: 0.13 },
+  gt: { label: 'GT or touring race car', race: true, grip: 1.55, wings: 2, full: 280, peak: 8.2, yaw: 1.95, mass: 1300, wheelbase: 2.7, cg: 0.38, roll: [0.7, 1.5], dive: [0.55, 1], brakes: 0.86, brakeFront: 0.66, coast: 1, shift: 0.06 },
+  prototype: { label: 'Prototype', race: true, grip: 1.6, wings: 3.5, full: 420, peak: 7, yaw: 1.5, mass: 950, wheelbase: 3, cg: 0.3, roll: [0.38, 1.1], dive: [0.35, 0.7], brakes: 0.9, brakeFront: 0.62, coast: 1.3, shift: 0.05 },
+  formula: { label: 'Formula car', race: true, grip: 1.7, wings: 4.6, full: 650, peak: 6.2, yaw: 1.2, mass: 720, wheelbase: 3.3, cg: 0.28, roll: [0.22, 0.9], dive: [0.2, 0.6], brakes: 0.88, brakeFront: 0.61, coast: 2, shift: 0.04 },
 };
 export const isClass = (v: unknown): v is CarClass => typeof v === 'string' && Object.hasOwn(CLASSES, v);
 
@@ -87,5 +93,10 @@ export function handlingOf(car: CarSpecs, wheelbase: number) {
     peak: (within(car.peakSlip ?? c.peak, c.peak - 1, c.peak + 1) * Math.PI) / 180,
     // More than bare physics says: a heavy car should feel it.
     yaw: box * within(car.mass / c.mass, 0.6, 2) ** 0.5,
+    brakeFront: within(car.brakeFront ?? c.brakeFront, c.brakeFront - 0.08, c.brakeFront + 0.08),
+    coast: within(car.coast ?? c.coast, c.coast * 0.6, c.coast * 1.5),
+    shift: within(car.shift ?? c.shift, c.shift * 0.5, Math.min(0.25, c.shift * 2)),
+    /** Part of an engine's power that waits for its turbo. */
+    lag: within(car.turbo ? car.turbo / (1 + car.turbo) : 0.28, 0.15, 0.45),
   };
 }

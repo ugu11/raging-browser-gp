@@ -244,7 +244,7 @@ describe('driving the starter track', () => {
     const turn = (s: number) => { const d = line.sample(s + 15).heading - line.sample(s - 15).heading; return Math.atan2(Math.sin(d), Math.cos(d)); };
     let apex = 0;
     for (let s = 150; s < L * 0.4; s += 5) if (Math.abs(turn(track.startS + s)) > Math.abs(turn(track.startS + apex))) apex = s;
-    const inside = Math.sign(turn(track.startS + apex)) * 13;
+    const inside = Math.sign(turn(track.startS + apex)) * 15;
     const cut = { locate: line.locate.bind(line), sample: (s: number) => {
       const p = line.sample(s), d = Math.abs(line.wrap(s - track.startS) - apex);
       return d > 70 ? p : { ...p, x: p.x + Math.cos(p.heading) * inside, z: p.z - Math.sin(p.heading) * inside };

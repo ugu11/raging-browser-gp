@@ -129,7 +129,7 @@ async function buildCar(id: string, list: SourceFile[], warn: (msg: string) => v
 }
 
 async function carSpecs(id: string, files: Files, ui: Record<string, any>): Promise<CarSpecs> {
-  const [car, engine, drivetrain, tyres, suspension] = await Promise.all(['car', 'engine', 'drivetrain', 'tyres', 'suspensions'].map((n) => files.ini(`data/${n}.ini`))) as [Ini, Ini, Ini, Ini, Ini];
+  const [car, engine, drivetrain, tyres, suspension, brakes] = await Promise.all(['car', 'engine', 'drivetrain', 'tyres', 'suspensions', 'brakes'].map((n) => files.ini(`data/${n}.ini`))) as [Ini, Ini, Ini, Ini, Ini, Ini];
   const s = ui.specs ?? {};
   const clamp = (v: number | undefined, lo: number, hi: number, d: number) => (v && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
   const weight = num(car.BASIC?.TOTALMASS) ?? num(s.weight), mass = clamp(weight, 300, 8000, 1300);
@@ -167,6 +167,17 @@ async function carSpecs(id: string, files: Files, ui: Record<string, any>): Prom
   if (turning > 0.6 && turning < 4) specs.yawInertia = turning;
   const fw = num(suspension.BASIC?.CG_LOCATION);
   if (fw) specs.frontWeight = Math.min(0.68, Math.max(0.32, fw));
+  // Figures outside what a car could have are typing errors, or mean something else.
+  const sane = (v: number | undefined, lo: number, hi: number) => (v !== undefined && v >= lo && v <= hi ? v : undefined);
+  /** Shares are written as 0.6 or as 60. */
+  const share = (v: number | undefined) => sane(v !== undefined && v > 1 ? v / 100 : v, 0.1, 0.9);
+  const rolling = Math.PI * 2 / 60 * specs.maxRpm, more = {
+    brakeFront: share(num(brakes.DATA?.FRONT_SHARE)), driveFront: drive === 'AWD' ? share(num(drivetrain.AWD?.FRONT_SHARE)) : undefined,
+    // Newton metres at the crankshaft, at the revs the mod names.
+    coast: sane(((num(engine.COAST_REF?.TORQUE) ?? 0) * rolling) / mass / top, 0.1, 6), shift: sane((num(drivetrain.GEARBOX?.CHANGE_UP_TIME) ?? 0) / 1000, 0.01, 1),
+    turbo: sane(Object.entries(engine).reduce((sum, [k, t]) => sum + (/^TURBO_\d+$/.test(k) ? Math.min(num(t.MAX_BOOST) ?? 0, num(t.WASTEGATE) || 9) : 0), 0), 0.1, 5),
+  };
+  for (const [k, v] of Object.entries(more)) if (v !== undefined) specs[k as keyof typeof more] = v;
   specs.class = classOf(specs, { id, name: String(ui.name ?? ''), tags: Array.isArray(ui.tags) ? ui.tags.join(' | ') : '', class: String(ui.class ?? ''), year: num(ui.year), unweighed: !weight });
   const sound = readEngine(id, ui, engine);
   if (sound) specs.engine = sound;

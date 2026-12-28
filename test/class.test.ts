@@ -118,6 +118,46 @@ describe('classes feel different', () => {
     rising(KINDS.map((k) => lean(k, -g[k] * 9.81, 0)[1]).reverse());
     expect(lean('road', 0, -9.81)[0]).toBeCloseTo(-lean('road', 0, 9.81)[0]);
   });
+  /** Metres to stop, and the front axle's part of the braking just before. */
+  const halt = (c: CarPhysics, kmh: number, pedal = 1) => { launch(c, kmh / 3.6); const z = c.position.z; until(c, { brake: pedal }, () => c.forwardSpeed < 0.3, 25); return c.position.z - z; };
+  it('stop like the real thing, by class, driven wheels and pedal', () => {
+    const from100 = KINDS.map((k) => halt(make(k), 100)), from200 = KINDS.map((k) => halt(make(k), 200));
+    rising([...from100].reverse(), 0.05); rising([...from200].reverse(), 0.05);
+    expect(from100[0]).toBeGreaterThan(34.5); expect(from100[0]).toBeLessThan(39);
+    expect(from200[2]).toBeGreaterThan(80); expect(from200[2]).toBeLessThan(100);
+    for (const k of KINDS) for (const drive of ['FWD', 'AWD', 'RWD'] as const) {
+      // Half the pedal is about half the force, wherever ABS steps in.
+      const [half, full] = [0.5, 1].map((p) => { const c = make(k, { drive }); launch(c, 35); until(c, { brake: p }, () => false, 0.8); return 35 - c.forwardSpeed; });
+      expect(half! / full!, `${k} ${drive}`).toBeGreaterThan(0.45);
+      expect(half! / full!, `${k} ${drive}`).toBeLessThan(0.66);
+    }
+  });
+  it('take brake balance from the mod, within reason', () => {
+    // Too much at the rear only brings ABS in there and leaves the front tyres with less to do.
+    expect(halt(make('gt', { brakeFront: 0.3 }), 150)).toBeGreaterThan(halt(make('gt'), 150) * 1.01);
+    expect(halt(make('gt', { brakeFront: 0.3 }), 150)).toBe(halt(make('gt', { brakeFront: 0.5 }), 150));
+  });
+  it('are held back by the engine off the throttle, a formula car most, and more in a low gear', () => {
+    const slow = (c: CarPhysics, v: number) => { launch(c, v); until(c, {}, () => false, 0.3); const was = c.forwardSpeed; until(c, {}, () => false, 0.5); return (was - c.forwardSpeed) / 0.5 / 9.81; };
+    const at = KINDS.map((k) => slow(make(k), 15));
+    expect(at[0]).toBeGreaterThan(0.08); expect(at[4]).toBeGreaterThan(at[0]! * 1.6); expect(at[4]).toBeLessThan(0.5);
+    // The same speed in a taller gear.
+    expect(slow(make('gt', { ratios: [18, 12, 8, 6, 4.5, 3.5] }), 30)).toBeGreaterThan(slow(make('gt', { ratios: [5, 4.7, 4.4, 4.1, 3.8, 3.5] }), 30));
+    expect(slow(make('road', { coast: 1 }), 15)).toBeGreaterThan(slow(make('road'), 15) * 1.15);
+  });
+  it('change gear as quickly as their class, at most in a quarter of a second', () => {
+    /** Longest time without drive on the way up. */
+    const gap = (c: CarPhysics) => { let longest = 0, now = 0, was = 0; until(c, { throttle: 1 }, () => c.gear > 3, 40, () => { now = c.gear > 1 && c.forwardSpeed <= was ? now + STEP : 0; was = c.forwardSpeed; longest = Math.max(longest, now); }); return longest; };
+    const gaps = (['road', 'sports', 'gt', 'formula'] as const).map((k) => gap(make(k)));
+    rising([...gaps].reverse(), 0.1);
+    expect(gap(make('road', { shift: 5 }))).toBeLessThan(0.26);
+    expect(gap(make('gt', { shift: 0.1 }))).toBeGreaterThan(gaps[2]!);
+  });
+  it('wait longer for a big turbo than for a small one', () => {
+    const gain = (turbo?: number, aspiration: 'turbo' | 'na' = 'turbo') => { const c = make('sports', { engine: { aspiration }, turbo }); launch(c, 25); until(c, {}, () => false, 1.5); c.velocity.setLength(25); until(c, { throttle: 1 }, () => false, 0.8); return c.forwardSpeed; };
+    rising([gain(2), gain(0.4), gain(undefined, 'na')]);
+    expect(gain()).toBeCloseTo(gain(0.4), 1);
+  });
   it('take figures from the mod, within what suits the class', () => {
     expect(make('gt', { grip: 1.7 }).ability.grip).toBe(1.7);
     expect(make('gt', { peakSlip: 7.8 }).peak * DEG).toBeCloseTo(7.8);

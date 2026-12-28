@@ -132,6 +132,21 @@ describe('mod import', () => {
     const odd = await specs('[FRONT]\nDY_REF=1.5\nFRICTION_LIMIT_ANGLE=90\n[REAR]\nDY_REF=0.1', '[BASIC]\nTOTALMASS=1300\nINERTIA=0,0,0');
     expect([odd.peakSlip, odd.rearGrip, odd.yawInertia]).toEqual([undefined, undefined, undefined]);
   });
+  it('reads brakes, drive, gearbox and boost, and leaves out what cannot be true', async () => {
+    const kn5 = await kn5Of(buildBuiltinCar(), 'starter.kn5');
+    const specs = async (o: Record<string, string>) => {
+      const f = zipFile({ 'c/c.kn5': kn5, 'c/data/car.ini': enc('[BASIC]\nTOTALMASS=1200'), 'c/ui/ui_car.json': enc('{"name":"c","specs":{"bhp":"300bhp","topspeed":"216km/h"}}'), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [`c/data/${k}.ini`, enc(v)])) });
+      return (await importMods(await openArchive(f), f.name, () => {})).packs[0]!.manifest.specs!;
+    };
+    const good = await specs({
+      brakes: '[DATA]\nMAX_TORQUE=2400\nFRONT_SHARE=0.64', drivetrain: '[TRACTION]\nTYPE=AWD\n[AWD]\nFRONT_SHARE=35\n[GEARBOX]\nCHANGE_UP_TIME=120',
+      engine: '[ENGINE_DATA]\nLIMITER=7000\n[COAST_REF]\nRPM=7000\nTORQUE=70\n[TURBO_0]\nMAX_BOOST=1.4\nWASTEGATE=1.1',
+    });
+    expect(good).toMatchObject({ brakeFront: 0.64, driveFront: 0.35, shift: 0.12, turbo: 1.1 });
+    expect(good.coast).toBeCloseTo((70 * 7000 * Math.PI) / 30 / 1200 / 60);
+    const odd = await specs({ brakes: '[DATA]\nFRONT_SHARE=640', drivetrain: '[TRACTION]\nTYPE=RWD\n[AWD]\nFRONT_SHARE=35\n[GEARBOX]\nCHANGE_UP_TIME=0', engine: '[COAST_REF]\nTORQUE=-900\n[TURBO_0]\nMAX_BOOST=x' });
+    for (const k of ['brakeFront', 'driveFront', 'shift', 'coast', 'turbo'] as const) expect(k in odd, k).toBe(false);
+  });
   it('imports a multi-layout track and loads each layout', async () => {
     const src = buildBuiltinTrack(), kn5 = await kn5Of(src, 'raceway.kn5'), ai = new Uint8Array((await src.read('ai/fast_lane.ai'))!);
     const f = zipFile({

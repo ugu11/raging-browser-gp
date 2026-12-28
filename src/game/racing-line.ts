@@ -4,12 +4,12 @@ import type { Spline } from '../ac/spline.ts';
 import { gripOn, holdAt, isLoose } from './physics.ts';
 
 /** What the car the line is drawn for can do. */
-export interface Ability { grip: number; downforce: number; topSpeed: number }
+export interface Ability { grip: number; downforce: number; topSpeed: number; /** of its grip */ brakes: number }
 export interface Path { x: Float32Array; y: Float32Array; z: Float32Array; at: Float32Array; /** m/s to be doing here at most, braking included */ limit: Float32Array; closed: boolean; length: number }
 
 const STEP = 3, MARGIN = 1.4;
-/** Of its full grip, how much the line asks of a car in corners and under braking. Leaves some for whoever is on keys. */
-const CORNERING = 0.8, BRAKING = 0.72;
+/** Of its full grip, how much the line asks of a car in corners, and of its brakes. Leaves some for whoever is on keys. */
+const CORNERING = 0.8, BRAKING = 0.68;
 /** And how much of that where the ground is loose: cars take longer to turn in there and run wide. */
 const LOOSE = 0.75;
 
@@ -79,7 +79,7 @@ export function racingPath(spline: Spline, car: Ability, collider?: Collider): P
     const i = k % n;
     if (!closed && i === n - 1) continue;
     // Tyres that are busy turning have less left to slow down with.
-    const v = limit[wrap(i + 1)]!, hold = holdAt(car, v, share[i]!), stop = BRAKING * hold * Math.sqrt(Math.max(0.1, 1 - ((bends[i]! * v * v) / hold) ** 2));
+    const v = limit[wrap(i + 1)]!, hold = holdAt(car, v, share[i]!), stop = BRAKING * car.brakes * hold * Math.sqrt(Math.max(0.1, 1 - ((bends[i]! * v * v) / hold) ** 2));
     limit[i] = Math.min(limit[i]!, Math.sqrt(v * v + 2 * stop * gap));
   }
   return { x, y, z, at, limit, closed, length };

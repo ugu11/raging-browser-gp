@@ -34,6 +34,16 @@ export interface CarSpecs {
   frontWeight?: number;
   /** Centre of gravity above the ground, metres. */
   cgHeight?: number;
+  /** Front axle's part of the braking force. */
+  brakeFront?: number;
+  /** Front axle's part of the drive, all-wheel drive only. */
+  driveFront?: number;
+  /** Engine braking at full revs in top gear, m/s². */
+  coast?: number;
+  /** Seconds a change up takes. */
+  shift?: number;
+  /** Turbo pressure, bar. */
+  turbo?: number;
   class?: CarClass;
   /** Cars imported before there were classes have this instead; see `classOf`. */
   race?: boolean;

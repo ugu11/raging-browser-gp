@@ -129,6 +129,8 @@ export class CarPhysics {
   private rear: number;
   private downforce: number;
   private race: boolean;
+  private brakes: number; private brakeFront: number;
+  private coast: number; private shift: number; private lag: number;
   /** Slip angle at which the tyres hold best, radians. Everything about sliding is measured by it. */
   readonly peak: number;
   /** Yaw inertia per kg, m². */
@@ -150,8 +152,9 @@ export class CarPhysics {
 
   constructor(shape: CarShape, specs: CarSpecs, collider: Collider) {
     this.shape = shape; this.specs = specs; this.collider = collider;
-    const { gears: n, topSpeed, maxRpm } = specs, { grip, downforce, race, peak, yaw, cg } = handlingOf(specs, shape.wheelbase);
+    const { gears: n, topSpeed, maxRpm } = specs, { grip, downforce, race, peak, yaw, cg, brakes, brakeFront, coast, shift, lag } = handlingOf(specs, shape.wheelbase);
     this.mu = grip; this.downforce = downforce; this.race = race; this.peak = peak; this.inertia = yaw;
+    this.brakes = brakes; this.brakeFront = brakeFront; this.coast = coast; this.shift = shift; this.lag = lag;
     // Weaker rear tyres than the front ones would spin a car on keys, so a mod can only ask for stronger ones.
     this.rear = REAR_BIAS * clamp(specs.rearGrip ?? 1, 1, 1.06);
     this.track = clamp(Math.abs(shape.contacts[0]!.x - shape.contacts[1]!.x), 1.1, 2.2);
@@ -168,8 +171,8 @@ export class CarPhysics {
     this.drag = Math.max(1e-5, ((EFFICIENCY * best) / specs.mass / topSpeed - 0.1) / topSpeed ** 2);
   }
 
-  /** Grip and downforce, for whoever needs to know how fast a corner can be taken. */
-  get ability() { return { grip: this.mu, downforce: this.downforce, topSpeed: this.specs.topSpeed }; }
+  /** Grip, downforce and brakes, for whoever needs to know how fast a corner can be taken. */
+  get ability() { return { grip: this.mu, downforce: this.downforce, topSpeed: this.specs.topSpeed, brakes: this.brakes }; }
   /** Speed along the car's nose, m/s. */
   get forwardSpeed() { return this.velocity.dot(t1.set(0, 0, 1).applyQuaternion(this.rotation)); }
   get heading() { t1.set(0, 0, 1).applyQuaternion(this.rotation); return Math.atan2(t1.x, t1.z); }
@@ -325,9 +328,9 @@ export class CarPhysics {
     this.gearbox(vl, throttle, dt);
 
     if (specs.engine?.aspiration === 'turbo') {
-      // The turbo needs revs and an open throttle, and a moment.
+      // The turbo needs revs and an open throttle, and a moment: a big one longer than a small one.
       const want = throttle * THREE.MathUtils.smoothstep(this.rpm / specs.maxRpm, 0.25, 0.6);
-      this.boost += (want - this.boost) * Math.min(1, (want > this.boost ? 3 : 5) * dt);
+      this.boost += (want - this.boost) * Math.min(1, (want > this.boost ? 0.84 / this.lag : 5) * dt);
     }
     // The handbrake lets go of the driven rear wheels, bit by bit on a lever. The front ones keep their share.
     const connected = specs.drive === 'RWD' ? 1 - pull : 1, rolls = 1 - pull;
@@ -337,7 +340,7 @@ export class CarPhysics {
       const wheelSpeed = Math.max(vl, (this.launchRpm / specs.maxRpm) * this.gearTop[this.gear - 1]!);
       // While the clutch slips a light pedal revs the engine less, which must not cost power on top of the pedal itself.
       const rpm = Math.max(this.rpm, this.launchRpm * Math.min(1, this.rpm / (this.launchRpm * throttle)));
-      const full = vl < this.gearTop[this.gear - 1]! ? (EFFICIENCY * this.powerAt(rpm) * (0.72 + 0.28 * this.boost)) / specs.mass / wheelSpeed : 0;
+      const full = vl < this.gearTop[this.gear - 1]! ? (EFFICIENCY * this.powerAt(rpm) * (1 - this.lag + this.lag * this.boost)) / specs.mass / wheelSpeed : 0;
       // The pedal shares out what the tyres can take; power beyond that waits for the last bit of travel.
       engine = throttle * Math.min(full, drivenLoad) + Math.max(0, full - drivenLoad) * clamp(throttle * 5 - 4, 0, 1);
       engine *= connected;
@@ -349,6 +352,10 @@ export class CarPhysics {
     const way = Math.sign(vl) || 1, cos = Math.cos(this.steerAngle), sin = Math.sin(this.steerAngle);
     // With one side on loose ground the wheels that grip would pull the car round, and keys are too coarse to hold it.
     const even = 1 - 0.35 * Math.abs(this.loose[0]! + this.loose[2]! - this.loose[1]! - this.loose[3]!);
+    // Brakes are as strong as the car's class makes them, shared out between the axles in a fixed way.
+    const frontCap = caps[0]! + caps[1]!, rearCap = caps[2]! + caps[3]!, stop = brake * this.brakes * (frontCap + rearCap);
+    // Off the throttle the engine holds the driven wheels back, more so in a low gear.
+    const holding = Math.max(0, 1 - this.throttle * 5) * connected * this.coast * (0.3 + 0.7 * (this.rpm / specs.maxRpm)) * Math.min(2, Math.sqrt(this.gearTop.at(-1)! / this.gearTop[Math.max(0, this.gear - 1)]!));
     let push = 0, side = 0, turn = 0, stopping = 0, spin = 0;
     for (let i = 0; i < 4; i++) {
       const cap = caps[i]!, steered = i < 2;
@@ -381,21 +388,24 @@ export class CarPhysics {
       if (this.driven[i]! && Math.abs(demand) > cap * spare) spin = Math.max(spin, Math.min(1, (Math.abs(demand) / (cap * spare) - 1) * 0.5));
       // Brakes lean on the front axle and ease off the rear as the car slides, which keeps the tail behind.
       const bias = steered ? 1 : 0.8 - 0.6 * clamp((slid - 0.43) / 1.08, 0, 1);
-      const fb = brake * bias * cap * (1 - (1 - LOOSE_BRAKES) * this.loose[i]!) * Math.sqrt(1 - (0.8 * Math.min(1, Math.abs(wanted))) ** 2);
-      let lateral = Math.sqrt(1 - Math.min(0.9, (Math.abs(fx) * 0.8 + fb * (steered ? 0.78 : 0.25)) / cap) ** 2);
+      // ABS: no wheel is asked for more than it can hold.
+      const share = steered ? this.brakeFront / frontCap : (1 - this.brakeFront) / rearCap;
+      const fb = Math.min(stop * share, bias) * cap * (1 - (1 - LOOSE_BRAKES) * this.loose[i]!) * Math.sqrt(1 - (0.8 * Math.min(1, Math.abs(wanted))) ** 2);
+      // Too weak to lock a wheel, whatever the engine: lifting tightens the line but never spins the car.
+      const fe = this.driven[i]! ? Math.min(holding / drivenLoad, 0.25) * cap : 0;
+      let lateral = Math.sqrt(1 - Math.min(0.9, (Math.abs(fx) * 0.8 + fb * (steered ? 0.78 : 0.25) + fe * 0.8) / cap) ** 2);
       if (!steered && throttle > 0) lateral *= 1 - 0.14 * spin;
       const fy = -cap * wanted * lateral;
       const bx = steered ? fx * cos - fy * sin : fx, by = steered ? fx * sin + fy * cos : fy;
       push += bx * part;
       side += by * part;
       turn += (z * by - x * bx * even) * part;
-      stopping += fb * part;
+      stopping += (fb + fe) * part;
       slips[i] = Math.max(part < 1 ? slips[i]! : 0, clamp((Math.abs(alpha) / own - 0.79) / 1.15, 0, 1));
     }
 
     const air = this.drag * vl * vl * (1 - 0.4 * this.air.tow - 0.08 * this.air.push);
-    let resist = stopping + (0.1 + surfaceDrag * Math.abs(vl) * 0.4) * hold + air;
-    resist += connected * Math.max(0, 1 - this.throttle * 5) * (0.35 + 0.9 * (this.rpm / specs.maxRpm)) * hold; // engine braking, gone after the first bit of throttle
+    const resist = stopping + (0.1 + surfaceDrag * Math.abs(vl) * 0.4) * hold + air;
     const vl0 = vl;
     vl += push * dt;
     vl = Math.abs(vl) <= resist * dt && !engine ? 0 : vl - Math.sign(vl) * Math.min(Math.abs(vl), resist * dt);
@@ -465,7 +475,7 @@ export class CarPhysics {
     if (vl < -0.5) this.gear = -1;
     else if (this.gear < 1) this.gear = 1;
     else if (this.shiftTimer <= 0) {
-      if (this.gear < top.length && v > top[this.gear - 1]! * 0.97) { this.gear++; this.shiftTimer = this.race ? 0.05 : 0.13; }
+      if (this.gear < top.length && v > top[this.gear - 1]! * 0.97) { this.gear++; this.shiftTimer = this.shift; }
       else if (this.gear > 1 && v < top[this.gear - 2]! * 0.8) { this.gear--; this.shiftTimer = 0.06; }
     }
     const idle = Math.min(1100, max * 0.15);

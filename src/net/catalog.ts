@@ -30,7 +30,10 @@ export function fetchPack(key: string, progress: (f: number) => void): Promise<P
   if (!d) {
     const watch = new Set<(f: number) => void>();
     const run = async () => {
-      const blob = await readPack(await fetch(`${apiBase}/api/catalog/${key}`), key, (f) => watch.forEach((w) => w(f)));
+      const tell = (f: number) => watch.forEach((w) => w(f)), through = async () => readPack(await fetch(`${apiBase}/api/catalog/${key}`), key, tell);
+      const { url } = await fetch(`${apiBase}/api/catalog-link/${key}`).then((r) => (r.ok ? r.json() : {}), () => ({})) as { url?: string };
+      // The bucket may not allow this site yet (CORS), so the server stays as the way round.
+      const blob = url ? await fetch(url).then((r) => readPack(r, key, tell)).catch(through) : await through();
       const pack = await Pack.open(blob);
       await library.add(pack, key, true);
       return pack;

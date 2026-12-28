@@ -17,8 +17,8 @@ export class ContentStore {
   private limits: { file: number; total: number; ttl: number };
   private used = 0;
   /** Finds packs that are in the public catalogue, which need no upload. */
-  private shared: (key: string) => string | null;
-  constructor(dir: string, lobbies: LobbyManager, limits: { file: number; total: number; ttl: number }, shared: (key: string) => string | null = () => null) {
+  private shared: (key: string) => Promise<string | null>;
+  constructor(dir: string, lobbies: LobbyManager, limits: { file: number; total: number; ttl: number }, shared: (key: string) => Promise<string | null> = async () => null) {
     this.shared = shared;
     this.dir = dir; this.lobbies = lobbies; this.limits = limits;
   }
@@ -45,7 +45,7 @@ export class ContentStore {
     const lobby = this.lobbies.lobbies.get(String(req.headers['x-lobby'] ?? '')), member = lobby?.memberByToken(String(req.headers['x-token'] ?? ''));
     if (!HASH.test(hash)) return end(400, 'Bad content id');
     if (!lobby || !member) return end(403, 'Join the lobby first');
-    const fromCatalog = this.shared(hash), path = fromCatalog ?? join(this.dir, hash), existing = await stat(path).catch(() => null);
+    const fromCatalog = await this.shared(hash), path = fromCatalog ?? join(this.dir, hash), existing = await stat(path).catch(() => null);
     if (req.method === 'PUT') {
       if (existing) { if (!fromCatalog) await utimes(path, new Date(), new Date()); req.resume(); return end(200); }
       return this.receive(req, end, path, hash);

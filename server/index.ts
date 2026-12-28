@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import { createGzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
+import { Bucket } from './bucket.ts';
 import { Catalog } from './catalog.ts';
 import { ContentStore } from './content.ts';
 import { LobbyManager } from './lobby.ts';
@@ -12,7 +13,8 @@ const env = process.env, MB = 1048576;
 const root = resolve(import.meta.dirname, '../dist');
 const lobbies = new LobbyManager();
 const data = resolve(env.DATA_DIR ?? join(import.meta.dirname, '../data'));
-const catalog = new Catalog(join(data, 'catalog'), env.ADMIN_PASSWORD ?? '', { file: Number(env.MAX_MOD_MB ?? 1024) * MB, total: Number(env.MAX_CATALOG_MB ?? 20480) * MB });
+const bucket = Bucket.fromEnv(env);
+const catalog = new Catalog(join(data, 'catalog'), env.ADMIN_PASSWORD ?? '', { file: Number(env.MAX_MOD_MB ?? 1024) * MB, total: Number(env.MAX_CATALOG_MB ?? 20480) * MB, cache: Number(env.CATALOG_CACHE_MB ?? 1024) * MB }, bucket);
 await catalog.open();
 const content = new ContentStore(join(data, 'shared'), lobbies, {
   file: Number(env.MAX_MOD_MB ?? 1024) * MB, total: Number(env.MAX_STORE_MB ?? 20480) * MB, ttl: Number(env.MOD_TTL_MINUTES ?? 60) * 60_000,
@@ -22,8 +24,12 @@ await content.open();
 /** Sites other than this server that may use it, e.g. the Vercel address the game is served from. */
 const origins = new Set((env.ALLOWED_ORIGINS ?? '').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean));
 
-/** Only believes the proxy header when told there is a proxy; otherwise anyone could forge it. */
-const addressOf = (req: IncomingMessage) => (env.TRUST_PROXY && String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)?.trim()) || req.socket.remoteAddress || '';
+/**
+ * Only believes a proxy header when told there is a proxy; otherwise anyone could forge it.
+ * With several proxies the last X-Forwarded-For entry is one of them, so TRUST_PROXY can name a better header.
+ */
+const proxyHeader = !env.TRUST_PROXY ? '' : env.TRUST_PROXY === '1' ? 'x-forwarded-for' : env.TRUST_PROXY.toLowerCase();
+const addressOf = (req: IncomingMessage) => (proxyHeader && String(req.headers[proxyHeader] ?? '').split(',').at(-1)?.trim()) || req.socket.remoteAddress || '';
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml' };
 
@@ -40,7 +46,7 @@ const server = createServer(async (req, res) => {
       }
     }
     if (api) return await content.handle(req, res, api[1]!);
-    if (/^\/api\/(catalog|admin)(\/|$)/.test(url.pathname)) return await catalog.handle(req, res, url.pathname, addressOf(req));
+    if (/^\/api\/(catalog|catalog-link|admin)(\/|$)/.test(url.pathname)) return await catalog.handle(req, res, url.pathname, addressOf(req));
     if (url.pathname === '/api/health') return void res.end('ok');
     if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405).end();
     let path = resolve(join(root, decodeURIComponent(url.pathname)));

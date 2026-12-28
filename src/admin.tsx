@@ -30,9 +30,17 @@ function answer<T>(status: number, text: string, path = ''): T {
   return data as T;
 }
 
+/** Whether players can fetch from the bucket themselves. Only a browser on this site can tell. */
+async function bucketRefuses(key: string): Promise<boolean> {
+  const { url } = await fetch(`${apiBase}/api/catalog-link/${key}`).then((r) => r.json()).catch(() => ({})) as { url?: string | null };
+  if (!url) return false;
+  const stop = new AbortController();
+  try { return !(await fetch(url, { signal: stop.signal })).ok; } catch { return true; } finally { stop.abort(); }
+}
+
 function Admin() {
   const [items, setItems] = useState<CatalogItem[] | null>(null), [error, setError] = useState(''), [signedIn, setSignedIn] = useState(!!sessionStorage.getItem(TOKEN));
-  const [busy, setBusy] = useState<{ text: string; f?: number } | null>(null), [note, setNote] = useState(''), [dragging, setDragging] = useState(false);
+  const [busy, setBusy] = useState<{ text: string; f?: number } | null>(null), [note, setNote] = useState(''), [dragging, setDragging] = useState(false), [detour, setDetour] = useState(false);
   const working = useRef(false);
   const failed = (e: unknown) => { if (e instanceof SignedOut) { setSignedIn(false); setItems(null); setError('Your session ended. Sign in again.'); } else setNote((e as Error).message); };
   const load = async () => {
@@ -40,6 +48,8 @@ function Admin() {
     catch (e) { if (e instanceof SignedOut) failed(e); else setError((e as Error).message); }
   };
   useEffect(() => { if (signedIn) void load(); }, [signedIn]);
+  const sample = items?.filter((i) => i.visible).map((i) => i.key).sort()[0];
+  useEffect(() => { if (sample) void bucketRefuses(sample).then(setDetour); }, [sample]);
   const put = (item: CatalogItem) => setItems((l) => [...(l ?? []).filter((i) => i.key !== item.key), item]);
 
   const upload = async (pack: Pack) => {
@@ -105,6 +115,7 @@ function Admin() {
     {busy && <div class="inline" role="status"><p>{busy.text}</p><progress value={busy.f} max={1} /></div>}
     {note && !busy && <p class="inline" role="status">{note}</p>}
     {error && <p class="inline" role="alert">{error} <button class="link" onClick={() => void load()}>Try again</button></p>}
+    {detour && <p class="inline" role="alert">The bucket does not accept downloads from this site, so every mod goes through your server and uses its traffic. Allow this address in the bucket's CORS rules, for the S3-compatible API.</p>}
     {items && (['car', 'track'] as const).map((kind) => <section key={kind}>
       <h2>{kind === 'car' ? 'Cars' : 'Tracks'} <span>{of(kind).length}</span></h2>
       {of(kind).length ? <ul class="mods">{of(kind).map((i) => <Row key={i.key} item={i} change={(c) => change(i.key, c)} remove={() => remove(i.key)} />)}</ul>

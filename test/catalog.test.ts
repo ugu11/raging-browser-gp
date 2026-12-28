@@ -83,12 +83,12 @@ describe('admin catalogue', () => {
     await admin('PATCH', `/${key}`, JSON.stringify({ visible: false }));
     expect(await visible()).toEqual([]);
     expect((await fetch(`${base}/catalog/${key}`)).status).toBe(404);
-    expect(catalog.pathOf(key)).toBe(join(dir, key)); // a lobby already using it carries on
+    expect(await catalog.pathOf(key)).toBe(join(dir, key)); // a lobby already using it carries on
 
     await writeFile(join(dir, `${key}.aa.part`), 'left over');
     const again = new Catalog(dir, PASSWORD, limits);
     await again.open();
-    expect(again.pathOf(key)).toBeTruthy();
+    expect(await again.pathOf(key)).toBeTruthy();
     expect((await readdir(dir)).sort()).toEqual([key, 'catalog.json'].sort());
 
     expect((await admin('DELETE', `/${key}`)).status).toBe(200);

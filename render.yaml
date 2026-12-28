@@ -1,0 +1,25 @@
+# Render Blueprint: the game, lobbies and admin page in one free service.
+# Keep it at one instance: lobbies are held in memory. Mods live in an S3-compatible bucket.
+services:
+  - type: web
+    name: raging-browser-gp
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY
+        value: cf-connecting-ip
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_KEY_ID
+        sync: false
+      - key: S3_SECRET
+        sync: false

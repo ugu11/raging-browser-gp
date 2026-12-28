@@ -1,49 +1,106 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, openAsBlob } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { SPEC_LIMITS, type CatalogChange, type CatalogItem, type SpecChanges } from '../shared/catalog.ts';
 import { Pack } from '../src/ac/pack.ts';
+import type { Bucket } from './bucket.ts';
 import { HASH, receiveFile } from './receive.ts';
 
 const SESSION_MS = 12 * 3600_000, LOCKOUT_MS = 15 * 60_000, MAX_FAILURES = 8;
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, max) : '');
 
-/** Permanent content for every player, edited by whoever knows ADMIN_PASSWORD. */
+const INDEX = 'catalog/catalog.json', objectOf = (key: string) => `catalog/${key}`;
+
+/**
+ * Permanent content for every player, edited by whoever knows ADMIN_PASSWORD.
+ * With a bucket, that is where everything lives and `dir` is only a cache that may vanish at any time.
+ */
 export class Catalog {
   private dir: string;
-  private limits: { file: number; total: number };
+  private limits: { file: number; total: number; cache?: number };
   private password: Buffer | null;
   private items = new Map<string, CatalogItem>();
   private sessions = new Map<string, number>();
   private failures = new Map<string, { count: number; until: number }>();
   private writing: Promise<void> = Promise.resolve();
   private incoming = 0;
+  private bucket: Bucket | undefined;
+  private ready = false;
+  private fetching = new Map<string, Promise<boolean>>();
 
-  constructor(dir: string, password: string, limits: { file: number; total: number }) {
+  constructor(dir: string, password: string, limits: { file: number; total: number; cache?: number }, bucket?: Bucket) {
+    this.bucket = bucket;
     this.dir = dir; this.limits = limits;
     this.password = password.length >= 8 ? digest(password) : null;
   }
   get enabled() { return !!this.password; }
   async open() {
     await mkdir(this.dir, { recursive: true });
-    const saved = await readFile(join(this.dir, 'catalog.json'), 'utf8').catch(() => '[]');
-    for (const i of JSON.parse(saved) as CatalogItem[]) if (await stat(join(this.dir, i.key)).catch(() => null)) this.items.set(i.key, i);
     for (const f of await readdir(this.dir)) if (/\.(part|tmp)$/.test(f)) await rm(join(this.dir, f), { force: true });
+    if (!this.bucket) {
+      const saved = await readFile(join(this.dir, 'catalog.json'), 'utf8').catch(() => '[]');
+      for (const i of JSON.parse(saved) as CatalogItem[]) if (await stat(join(this.dir, i.key)).catch(() => null)) this.items.set(i.key, i);
+      this.ready = true;
+    } else await this.connect();
+  }
+  /** Lobbies and solo driving work without the bucket, so a failure is retried instead of stopping the server. */
+  private async connect() {
+    try {
+      const saved = await this.bucket!.getText(INDEX);
+      for (const i of JSON.parse(saved ?? '[]') as CatalogItem[]) this.items.set(i.key, i);
+      this.ready = true;
+      console.log(`Catalogue loaded from the bucket: ${this.items.size} cars and tracks`);
+    } catch (e) {
+      console.error(`Catalogue unavailable, trying again in 30 seconds. ${(e as Error).message}`);
+      setTimeout(() => void this.connect(), 30_000).unref();
+    }
   }
   /** Path of a pack we hold, visible or not: a lobby already using a hidden one should not break. */
-  pathOf(key: string) { return this.items.has(key) ? join(this.dir, key) : null; }
+  async pathOf(key: string): Promise<string | null> {
+    if (!this.items.has(key)) return null;
+    const path = join(this.dir, key);
+    if (!this.bucket) return path;
+    if (await stat(path).catch(() => null)) { await utimes(path, new Date(), new Date()); return path; }
+    let f = this.fetching.get(key);
+    if (!f) this.fetching.set(key, (f = this.bucket.download(objectOf(key), path).finally(() => this.fetching.delete(key))));
+    if (!(await f)) return null;
+    await this.trim(key);
+    return path;
+  }
+  /** Drops the packs unused for longest once the cache outgrows its share of the disk. */
+  private async trim(keep: string) {
+    const files: { path: string; size: number; at: number }[] = [];
+    for (const f of await readdir(this.dir)) {
+      const s = HASH.test(f) ? await stat(join(this.dir, f)).catch(() => null) : null;
+      if (s) files.push({ path: join(this.dir, f), size: s.size, at: f === keep ? Infinity : s.mtimeMs });
+    }
+    let used = files.reduce((n, f) => n + f.size, 0);
+    for (const f of files.sort((a, b) => a.at - b.at)) {
+      if (used <= (this.limits.cache ?? Infinity) || f.at === Infinity) break;
+      await rm(f.path, { force: true });
+      used -= f.size;
+    }
+  }
 
   private save() {
     const write = async () => {
-      const path = join(this.dir, 'catalog.json');
-      await writeFile(`${path}.tmp`, JSON.stringify([...this.items.values()], null, 1));
+      const text = JSON.stringify([...this.items.values()], null, 1), path = join(this.dir, 'catalog.json');
+      if (this.bucket) return this.bucket.putText(INDEX, text);
+      await writeFile(`${path}.tmp`, text);
       await rename(`${path}.tmp`, path);
     };
     return (this.writing = this.writing.then(write, write));
+  }
+  /** Changes one item and saves; if saving fails the item goes back to how it was. */
+  private async commit(key: string, next: CatalogItem | null) {
+    const before = this.items.get(key);
+    next ? this.items.set(key, next) : this.items.delete(key);
+    try { await this.save(); }
+    catch (e) { before ? this.items.set(key, before) : this.items.delete(key); throw e; }
   }
   private signedIn(req: IncomingMessage) {
     const until = this.sessions.get(/^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '');
@@ -53,19 +110,27 @@ export class Catalog {
   async handle(req: IncomingMessage, res: ServerResponse, path: string, ip: string) {
     const reply = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body)); };
     const fail = (code: number, error: string) => { req.resume(); reply(code, { error }); };
-    const [, area, key = ''] = /^\/api\/(catalog|admin\/login|admin\/catalog)(?:\/([^/]+))?$/.exec(path) ?? [];
+    const [, area, key = ''] = /^\/api\/(catalog|catalog-link|admin\/login|admin\/catalog)(?:\/([^/]+))?$/.exec(path) ?? [];
     if (!area) return fail(404, 'Not found');
+    if (area === 'catalog-link') {
+      // Straight from the bucket when there is one, which spares this server the traffic.
+      if (!this.items.get(key)?.visible) return fail(404, 'No longer available');
+      return reply(200, { url: this.bucket?.link(objectOf(key)) ?? null });
+    }
     if (area === 'catalog') {
       if (req.method !== 'GET') return fail(405, 'Not allowed');
       if (!key) return reply(200, [...this.items.values()].filter((i) => i.visible));
       const item = this.items.get(key);
       if (!item?.visible) return fail(404, 'No longer available');
+      const path = await this.pathOf(key).catch((e) => { console.error(e); return null; });
+      if (!path) return fail(502, 'The file cannot be fetched from storage right now');
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': item.size, 'cache-control': 'public, max-age=31536000, immutable' });
-      return void (await pipeline(createReadStream(join(this.dir, key)), res).catch(() => {}));
+      return void (await pipeline(createReadStream(path), res).catch(() => {}));
     }
     if (!this.password) return fail(403, 'The admin page is off. Set ADMIN_PASSWORD (8 characters or more) on the server and restart it');
     if (area === 'admin/login') return this.login(req, reply, fail, ip);
     if (!this.signedIn(req)) return fail(401, 'Sign in again');
+    if (!this.ready) return fail(503, 'The storage bucket cannot be read yet. The server log says why');
     if (!key) return req.method === 'GET' ? reply(200, [...this.items.values()]) : fail(405, 'Not allowed');
     if (!HASH.test(key)) return fail(400, 'Bad content id');
     if (req.method === 'PUT') return this.upload(req, reply, fail, key);
@@ -74,13 +139,14 @@ export class Catalog {
     if (req.method === 'PATCH') {
       const change = await readJson(req).catch(() => null);
       if (!change) return fail(400, 'Bad request');
-      apply(item, change as CatalogChange);
-      await this.save();
-      return reply(200, item);
+      const next = structuredClone(item);
+      apply(next, change as CatalogChange);
+      try { await this.commit(key, next); } catch (e) { return fail(502, `Not saved. ${(e as Error).message}`); }
+      return reply(200, next);
     }
     if (req.method === 'DELETE') {
-      this.items.delete(key);
-      await this.save();
+      try { await this.commit(key, null); } catch (e) { return fail(502, `Not deleted. ${(e as Error).message}`); }
+      await this.bucket?.delete(objectOf(key)).catch((e) => console.error(`Left ${key} in the bucket:`, e));
       await rm(join(this.dir, key), { force: true });
       return reply(200, {});
     }
@@ -117,8 +183,9 @@ export class Catalog {
       await receiveFile(req, path, key, size);
       const { files: _files, ...manifest } = (await Pack.open(await openAsBlob(path))).manifest;
       const item: CatalogItem = { key, size, manifest: { ...manifest, name: clean(manifest.name, 80) || manifest.id }, visible: true, addedAt: Date.now() };
-      this.items.set(key, item);
-      await this.save();
+      await this.bucket?.putFile(objectOf(key), path, key);
+      await this.commit(key, item);
+      if (this.bucket) await this.trim(key);
       reply(201, item);
     } catch (e) {
       if (!this.items.has(key)) await rm(path, { force: true });

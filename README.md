@@ -16,11 +16,17 @@ For development, `npm run dev` starts the server and Vite with live reload (http
 
 Friends on your network can open `http://<your-ip>:8080`. To play over the internet, run it on any host with Node behind an HTTPS proxy that passes WebSockets through.
 
+### On Render, free
+
+`render.yaml` describes the whole service. Push this repository to GitHub, then in Render choose **New**, **Blueprint** and pick it. Render asks for the admin password and the four bucket values (see [Keeping them in a bucket](#keeping-them-in-a-bucket)).
+
+A free service sleeps after 15 minutes without traffic and takes about a minute to wake. Open lobbies are lost when that happens. Render's free plan also includes little outbound traffic (5 GB a month when this was written), so set the bucket's CORS rules. Mods added on the admin page count once, on their way to the bucket. Mods players bring to a lobby themselves pass through the server for each driver.
+
 ### With the page on Vercel
 
 Vercel can serve the game itself, but not the lobbies: they need one server that stays on, keeps rooms in memory and stores mods. Run that part on any host that keeps a Node process alive.
 
-1. Deploy this repository to the Node host as a **single instance**. Build with `npm install && npm run build`, start with `npm start`. Set `ALLOWED_ORIGINS=https://<your-game>.vercel.app`, `TRUST_PROXY=1` and, for the admin page, `ADMIN_PASSWORD`.
+1. Deploy this repository to the Node host as a **single instance**. Build with `npm install && npm run build`, start with `npm start`. Set `ALLOWED_ORIGINS=https://<your-game>.vercel.app`, `TRUST_PROXY` (see [Settings](#settings)) and, for the admin page, `ADMIN_PASSWORD`.
 2. Import the same repository in Vercel and set `VITE_SERVER_URL=https://<your-node-host>` before building. `vercel.json` covers the rest.
 
 If you do not need Vercel, step 1 alone is enough: that server also serves the game.
@@ -54,11 +60,22 @@ Set `ADMIN_PASSWORD` (8 characters or more) on the server and open `/admin`. Car
 - change a car's power, weight, top speed, tyre grip, driven wheels and road or race type
 - hide something without losing it, or delete it
 
-The files and changes live in `DATA_DIR/catalog`, so `DATA_DIR` must be on a disk that survives restarts and deployments. Many hosts wipe the disk unless you attach a persistent one. Use HTTPS, or the password travels in the clear. Everything visible there can be downloaded by anyone who can open the game, so only add mods whose authors allow it.
+The files and changes live in a bucket if you set one up (below), otherwise in `DATA_DIR/catalog`. Without a bucket, `DATA_DIR` must be on a disk that survives restarts and deployments, and many hosts wipe theirs. Use HTTPS, or the password travels in the clear. Everything visible there can be downloaded by anyone who can open the game, so only add mods whose authors allow it.
 
 ```sh
 ADMIN_PASSWORD='something long' npm start
 ```
+
+### Keeping them in a bucket
+
+Any S3-compatible storage works: Backblaze B2, Cloudflare R2, Amazon S3. The server then needs no lasting disk, which makes a free host enough. With Backblaze B2:
+
+1. Create a **private** bucket. Under **Lifecycle Settings** choose **Keep only the last version of the file**, or deleted mods keep taking up space.
+2. Under **CORS Rules**, allow sharing with HTTPS origins, for downloads through the S3-compatible API. Players then fetch mods straight from the bucket. Without this the game still works, but everything passes through your server, and the admin page tells you so.
+3. Create an application key limited to that bucket, with read and write access.
+4. On the server set `S3_ENDPOINT` (such as `s3.eu-central-003.backblazeb2.com`), `S3_BUCKET`, `S3_KEY_ID` and `S3_SECRET`.
+
+Mods that players bring to a lobby themselves do not go to the bucket. They stay on the server's disk while the lobby needs them.
 
 What is read from a mod:
 
@@ -83,8 +100,11 @@ Environment variables for the server:
 | `MAX_STORE_MB` | 20480 | Total for mods shared in lobbies |
 | `MAX_CATALOG_MB` | 20480 | Total for mods added on the admin page |
 | `MOD_TTL_MINUTES` | 60 | How long unused mods are kept |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_KEY_ID`, `S3_SECRET` | none | Bucket for the admin catalogue. Set all four or none |
+| `S3_REGION` | from the endpoint | Only if your provider asks for one |
+| `CATALOG_CACHE_MB` | 1024 | Disk used to cache mods from the bucket |
 | `ALLOWED_ORIGINS` | none | Comma-separated addresses the game is served from, when not this server |
-| `TRUST_PROXY` | off | Set to `1` behind a reverse proxy so join throttling sees real addresses |
+| `TRUST_PROXY` | off | Behind a reverse proxy, so join and sign-in throttling sees real addresses. `1` reads `X-Forwarded-For`; behind Cloudflare, Render included, use `cf-connecting-ip` |
 
 ## How it fits together
 

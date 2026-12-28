@@ -17,14 +17,18 @@ writeFileSync(zip, zipSync({
   'content/cars/test_car/ui/ui_car.json': enc('{"name":"Club Coupe","specs":{"bhp":"520bhp","weight":"1150kg","topspeed":"300km/h"}}'),
   'content/tracks/test_ring/test_ring.kn5': await read(track, 'raceway.kn5'), 'content/tracks/test_ring/ai/fast_lane.ai': await read(track, 'ai/fast_lane.ai'), 'content/tracks/test_ring/ui/ui_track.json': enc('{"name":"Club Ring"}'),
 }));
-const server = spawn(process.execPath, ['server/index.ts'], { env: { ...process.env, PORT: String(PORT), DATA_DIR: join(tmp, 'data'), ADMIN_PASSWORD: PASSWORD }, stdio: ['ignore', 'pipe', 'inherit'] });
-await new Promise((r) => server.stdout.once('data', r));
+const start = async (data) => {
+  const s = spawn(process.execPath, ['server/index.ts'], { env: { ...process.env, PORT: String(PORT), DATA_DIR: join(tmp, data), ADMIN_PASSWORD: PASSWORD }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((r) => s.stdout.on('data', (d) => { if (/Admin page at/.test(d)) r(); }));
+  return s;
+};
+let server = await start('data');
 const browser = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }), args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const errors = [], button = (p, name) => p.getByRole('button', { name, exact: true });
 const page = async (path, size = { width: 1100, height: 760 }, scale = 1) => {
   const p = await (await browser.newContext({ viewport: size, deviceScaleFactor: scale })).newPage();
   p.on('pageerror', (e) => errors.push(e.stack));
-  p.on('console', (m) => { if (m.type() === 'error' && !/40[14]/.test(m.text())) errors.push(m.text()); });
+  p.on('console', (m) => { if (m.type() === 'error' && !/40[14]|CORS|ERR_FAILED|ERR_CONNECTION_REFUSED/.test(m.text())) errors.push(m.text()); });
   p.setDefaultTimeout(20_000);
   await p.addInitScript(() => localStorage.setItem('rbgp', localStorage.getItem('rbgp') ?? JSON.stringify({ quality: 'low', volume: 0 })));
   await p.goto(GAME + path);
@@ -60,7 +64,21 @@ try {
   await a.getByText('Our Ring').waitFor();
   console.log('renamed both and retuned the car');
 
+  // With a bucket (S3_* set), a new machine with an empty disk must carry on where the old one stopped.
+  const direct = [];
+  if (process.env.S3_ENDPOINT) {
+    await new Promise((r) => { server.once('exit', r); server.kill(); });
+    server = await start('new-disk');
+    await a.reload();
+    await a.getByLabel('Password').fill(PASSWORD);
+    await button(a, 'Sign in').click();
+    await a.getByText('Our Ring').waitFor();
+    if (process.env.EXPECT_DIRECT === '0') await a.getByText('The bucket does not accept downloads').waitFor();
+    else assert.equal(await a.getByText('The bucket does not accept downloads').count(), 0);
+    console.log('restarted with an empty disk, nothing lost');
+  }
   const p = await page('/?debug');
+  p.on('response', (r) => { if (r.url().includes('X-Amz-Signature')) direct.push(r.status()); });
   await button(p, 'Change car').click();
   const row = p.locator('.mods li', { hasText: 'Club Rocket' });
   await row.getByText('From this server').waitFor();
@@ -72,7 +90,8 @@ try {
   await button(p, 'Drive').click();
   await p.waitForFunction(() => app.session);
   assert.deepEqual(await p.evaluate(() => { const s = app.session.car.specs; return [s.mass, s.drive, Math.round(s.power / 745.7), app.session.track.spline.length > 1000]; }), [900, 'AWD', 800, true]);
-  console.log('a player drives them without importing anything');
+  console.log(`a player drives them without importing anything, ${direct.filter((s) => s === 200).length} files straight from the bucket`);
+  if (process.env.EXPECT_DIRECT) assert.equal(direct.filter((s) => s === 200).length, Number(process.env.EXPECT_DIRECT));
 
   await p.reload(); // the choice survives, and nothing is downloaded twice
   await p.getByRole('heading', { name: 'Club Rocket' }).waitFor();

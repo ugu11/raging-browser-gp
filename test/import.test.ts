@@ -64,6 +64,19 @@ describe('formats', () => {
     expect(of('12TRAP').kind).toBe('sand');
     expect(of('1WHATEVER').kind).toBe('road');
   });
+  it('tells a loose stage road from a trap', () => {
+    const of = (ini: string, mesh: string) => { const t = surfaceTable(parseIni(`[SURFACE_0]\n${ini}`)); return t.surfaces[t.find(mesh)]!; };
+    expect(of('KEY=GRAVEL\nDAMPING=0.02\nIS_VALID_TRACK=1', '1GRAVEL').drag).toBeCloseTo(0.16);
+    expect(of('KEY=SAND\nDAMPING=0.1\nIS_VALID_TRACK=0', '1SAND').drag).toBeCloseTo(0.8);
+    expect(of('KEY=GRAVEL\nFRICTION=0.8\nDAMPING=0\nIS_VALID_TRACK=1', '1GRAVEL')).toEqual({ kind: 'sand', grip: 0.8, drag: 0, valid: true });
+    const road = of('KEY=GRAVEL\nIS_VALID_TRACK=1', '1GRAVEL');
+    expect(road.drag).toBeGreaterThan(0);
+    expect(road.drag).toBeLessThan(0.05);
+    for (const [ini, mesh, drag] of [['KEY=GRASS\nDAMPING=0\nIS_VALID_TRACK=0', '1GRASS', 0.25], ['KEY=GRAVEL', '1GRAVEL', 0.9], ['KEY=ROAD', '1SAND', 0.9]] as const) {
+      expect(of(ini, mesh).drag).toBe(drag);
+      expect(of(ini, mesh).grip).toBeLessThan(0.7); // also when the mod forgets the friction
+    }
+  });
 });
 
 describe('mod import', () => {

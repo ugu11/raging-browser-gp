@@ -36,15 +36,22 @@ const DEFAULTS: [string, Surface][] = [
   ['ROAD', { kind: 'road', grip: 1, drag: 0 }], ['PIT', { kind: 'road', grip: 1, drag: 0 }],
 ];
 
+/** Drag of loose ground that is part of the track: a stage road, not a trap. */
+const LOOSE_ROAD = 0.03;
+
 /** Maps a mesh name such as "01GRASS_east" to a surface, preferring the track's own surfaces.ini. */
 export function surfaceTable(ini: Ini) {
   const custom: [string, Surface][] = Object.entries(ini).filter(([s, v]) => /^SURFACE_/.test(s) && v.KEY).map(([, v]) => {
-    const key = v.KEY!.toUpperCase(), grip = Math.min(1.05, Math.max(0.35, num(v.FRICTION) ?? 1)), damping = num(v.DAMPING) ?? 0;
-    const known = DEFAULTS.find(([k]) => key.includes(k))?.[1];
+    const key = v.KEY!.toUpperCase(), known = DEFAULTS.find(([k]) => key.includes(k))?.[1];
+    const grip = Math.min(1.05, Math.max(0.35, num(v.FRICTION) ?? known?.grip ?? 1)), damping = num(v.DAMPING) ?? 0;
     const kind = known?.kind ?? (damping > 0.03 ? 'sand' : v.IS_VALID_TRACK === '0' && grip < 0.9 ? 'grass' : 'road');
     // The pit lane is no place to be penalised, whatever the mod says.
     const valid = v.IS_PITLANE === '1' ? true : v.IS_VALID_TRACK ? v.IS_VALID_TRACK !== '0' : undefined;
-    return [key, { kind, grip, drag: known && kind !== 'road' ? known.drag : Math.min(1, damping * 8), valid }];
+    let drag = Math.min(1, damping * 8);
+    if (kind === 'kerb') drag = 0;
+    // Many mods leave damping at 0 everywhere. That is right for a stage road, but grass and traps beside a track have to slow cars.
+    else if (known && kind !== 'road' && damping <= 0) drag = !valid ? known.drag : v.DAMPING ? 0 : LOOSE_ROAD;
+    return [key, { kind, grip, drag, valid }];
   });
   custom.sort((a, b) => b[0].length - a[0].length);
   const surfaces: Surface[] = [{ kind: 'road', grip: 1, drag: 0 }, ...custom.map((c) => c[1]), ...DEFAULTS.map((d) => d[1])];

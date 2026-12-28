@@ -66,6 +66,10 @@ Browsers cannot send force feedback to a wheel. Set a centring spring in the whe
 
 Cars drive differently from each other. Weight shifts as you brake, accelerate and turn: brake in a straight line, lift to tighten the line, and go easy on the throttle out of slow corners in a powerful rear-driven car. Race cars gain grip with speed.
 
+The **handbrake** locks the rear wheels and takes the drive off them. Steer and tap it to swing the tail out, let go and the car gathers itself up; hold both from about 60 km/h and it comes right round. Without steering it stops the car in a straight line, but slowly.
+
+Gravel and grass that a mod marks as part of the track, such as the road of a rally stage, are slippery but let you drive at speed. Beside the track they slow you down a lot.
+
 The **racing line** runs along the road ahead: green means your speed is fine, amber lift, red brake. It uses the track's own AI line where that is a real racing line, and works one out where it is not. Switch it off with L or in Settings.
 
 Follow another car closely and its **slipstream** cuts your drag, so you gain on the straights. In corners the same disturbed air costs downforce, mostly at the front of race cars. Turbo engines take a moment to build boost. Tyres do not wear.

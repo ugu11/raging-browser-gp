@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { Collider } from '../src/ac/collider.ts';
 import type { CarSpecs } from '../src/ac/pack.ts';
+import { surfaceTable } from '../src/ac/track.ts';
+import { parseIni } from '../src/ac/text.ts';
 import { CARS, flat, launch, slideOf, spawn, until } from './bench.ts';
 
 const DEG = 180 / Math.PI;
@@ -142,5 +145,120 @@ describe('forgiving on a keyboard', () => {
       expect(Number.isFinite(c.position.length() + c.velocity.length() + c.yawRate + c.rpm)).toBe(true);
       expect(Math.abs(c.position.y)).toBeLessThan(0.3);
     }
+  });
+});
+
+const rally: CarSpecs = { mass: 1280, power: 200e3, topSpeed: 64, drive: 'AWD', gears: 6, maxRpm: 7200, frontWeight: 0.59, cgHeight: 0.5, grip: 1.2, engine: { aspiration: 'turbo' } };
+const layouts = [['FWD', hatch], ['AWD', rally], ['RWD', gt]] as const;
+const gravel = { kind: 'sand', grip: 0.8, drag: 0 } as const;
+
+describe.each(layouts)('handbrake, %s', (_, specs) => {
+  /** Degrees the tail hangs out in a left turn. */
+  const tail = (c: ReturnType<typeof spawn>) => -slideOf(c) * DEG;
+  const rolling = (kmh: number, ground = flat()) => { const c = spawn(specs, ground); launch(c, kmh / 3.6); return c; };
+
+  it.each([[50, 0.4, 8], [80, 0.3, 10], [80, 0.5, 18]])('steps the tail out with a tap at %d km/h for %d s, then gathers itself up', (kmh, tap, least) => {
+    for (const ground of [flat(), flat(gravel)]) {
+      const c = rolling(kmh, ground);
+      until(c, { steer: 1 }, () => false, 0.2);
+      until(c, { steer: 1, handbrake: true }, () => false, tap);
+      let most = 0, back = 0;
+      until(c, {}, () => false, 1.5, () => { most = Math.max(most, tail(c)); back = Math.min(back, tail(c)); });
+      expect(most).toBeGreaterThan(least);
+      expect(most).toBeLessThan(45);
+      expect(back).toBeGreaterThan(-3); // no snap to the other side
+      expect(Math.abs(tail(c))).toBeLessThan(5);
+      expect(c.velocity.length() * 3.6).toBeGreaterThan(kmh * 0.4);
+    }
+  });
+  it('brings the car right round from 60 km/h', () => {
+    for (const ground of [flat(), flat(gravel)]) {
+      const c = rolling(60, ground);
+      let turned = 0, last = c.heading;
+      until(c, { steer: 1, handbrake: true }, () => false, 4, () => { const d = c.heading - last; last = c.heading; turned += Math.atan2(Math.sin(d), Math.cos(d)) * DEG; });
+      expect(turned).toBeGreaterThan(150);
+      expect(turned).toBeLessThan(210);
+    }
+  });
+  it('stops in a straight line, also after a nudge', () => {
+    for (const nudge of [0, 0.15, -0.3]) {
+      const c = rolling(80), z = c.position.z;
+      c.yawRate = nudge;
+      let worst = 0;
+      until(c, { handbrake: true }, () => c.forwardSpeed < 0.3, 12, () => { if (c.forwardSpeed > 2) worst = Math.max(worst, Math.abs(tail(c))); });
+      expect(worst).toBeLessThan(8);
+      if (nudge) continue;
+      const g = (80 / 3.6) ** 2 / 2 / 9.81 / (c.position.z - z);
+      expect(g).toBeGreaterThan(0.3);
+      expect(g).toBeLessThan(0.47);
+    }
+  });
+  it.each([[0, 0.2], [0, -0.2], [0.2, 0], [0.12, 0.12]])('holds a parked car on a slope of %d across and %d along', (across, along) => {
+    const S = 500, at = [[-S, -S], [-S, S], [S, S], [-S, -S], [S, S], [S, -S]].flatMap(([x, z]) => [x!, x! * across + z! * along, z!]);
+    for (const surface of [{ kind: 'road', grip: 1, drag: 0 } as const, gravel]) {
+      const c = spawn(specs, new Collider(new Float32Array(at), new Uint8Array(2), [surface]));
+      c.position.y = 0.15;
+      until(c, { handbrake: true }, () => false, 2);
+      const from = c.position.clone();
+      let fastest = 0;
+      for (const steer of [0, 1]) until(c, { handbrake: true, steer }, () => false, 5, () => { fastest = Math.max(fastest, c.velocity.length()); });
+      expect(c.position.distanceTo(from)).toBeLessThan(0.01);
+      expect(fastest).toBeLessThan(0.02);
+    }
+  });
+  it('stops the car in reverse and does nothing in the air', () => {
+    const c = spawn(specs);
+    until(c, { brake: 1 }, () => c.forwardSpeed < -8, 5);
+    expect(c.forwardSpeed).toBeLessThan(-7.9);
+    expect(until(c, { handbrake: true }, () => Math.abs(c.forwardSpeed) < 0.01, 5)).toBeLessThan(4);
+    launch(c, 20);
+    c.position.y = 30;
+    until(c, { handbrake: true, steer: 1 }, () => false, 1);
+    expect(c.grounded).toBe(0);
+    expect(c.velocity.z).toBeGreaterThan(19);
+    expect([c.yawRate, c.slips[2], c.slips[3]]).toEqual([expect.closeTo(0, 1), 0, 0]);
+  });
+  it('takes the drive off the rear wheels only', () => {
+    const c = spawn(specs);
+    until(c, { throttle: 1, handbrake: true }, () => false, 3);
+    if (specs.drive === 'RWD') expect(c.velocity.length()).toBeLessThan(0.01);
+    else expect(c.forwardSpeed).toBeGreaterThan(2);
+  });
+});
+
+describe('standing start', () => {
+  it.each([...layouts, ['race', formula] as const])('pulls away by how far the pedal is pressed, %s', (_, specs) => {
+    for (const ground of [flat(), flat(gravel)]) {
+      const speed = (throttle: number) => { const c = spawn(specs, ground); until(c, { throttle }, () => false, 1); return c.forwardSpeed; };
+      const full = speed(1);
+      expect(speed(0.25) / full).toBeGreaterThan(0.12);
+      expect(speed(0.25) / full).toBeLessThan(0.35);
+      expect(speed(0.5) / full).toBeGreaterThan(0.37);
+      expect(speed(0.5) / full).toBeLessThan(0.6);
+      expect(speed(0.75) / full).toBeGreaterThan(0.6);
+      expect(speed(0.75) / full).toBeLessThan(0.88);
+    }
+  });
+});
+
+describe('loose surfaces', () => {
+  const ground = (ini: string, mesh: string) => { const t = surfaceTable(parseIni(ini)); return flat(t.surfaces[t.find(mesh)]!); };
+  it('lets a gravel stage run at speed', () => {
+    for (const damping of ['', 'DAMPING=0\n']) {
+      const c = spawn(rally, ground(`[SURFACE_0]\nKEY=GRAVEL\nFRICTION=0.8\n${damping}IS_VALID_TRACK=1`, '01GRAVEL_road'));
+      until(c, { throttle: 1 }, () => false, 40);
+      expect(c.forwardSpeed * 3.6).toBeGreaterThan(170);
+    }
+  });
+  it.each([
+    ['trap', '[SURFACE_0]\nKEY=SAND\nFRICTION=0.55\nDAMPING=0\nIS_VALID_TRACK=0', '1SAND', 60],
+    ['trap without surfaces.ini', '', '1GRAVEL', 60],
+    ['trap with only a name', '[SURFACE_0]\nKEY=GRAVEL', '1GRAVEL', 60],
+    ['grass', '[SURFACE_0]\nKEY=GRASS\nFRICTION=0.6\nDAMPING=0\nIS_VALID_TRACK=0', '1GRASS', 80],
+  ])('slows a car that rolls into a %s', (_, ini, mesh, kmh) => {
+    const c = spawn(gt, ground(ini, mesh));
+    launch(c, 100 / 3.6);
+    until(c, {}, () => false, 2);
+    expect(c.forwardSpeed * 3.6).toBeLessThan(kmh);
   });
 });

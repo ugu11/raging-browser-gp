@@ -46,6 +46,10 @@ Steering lock follows what the tyres can use at your speed, gears are automatic,
 
 Cars drive differently from each other. Weight shifts as you brake, accelerate and turn: brake in a straight line, lift to tighten the line, and go easy on the throttle out of slow corners in a powerful rear-driven car. Race cars gain grip with speed.
 
+### Track limits
+
+Keep at least one wheel on the road or kerb. With all four off, the lap no longer counts as your best. In a race you get three warnings, then 5 seconds are added each time. You are not warned if another car touched you just before, if you reset with R, or if you lost a third of your speed without cutting the corner. A long shortcut does not count at all: press R to go back to where you left the track. The host can turn track limits off in the lobby.
+
 ## Adding mods
 
 Open **Change car** or **Change** (track) and drop in a `.zip`, `.7z`, `.rar`, a bare `.kn5`, or an unpacked mod folder. One archive can hold several cars and tracks. Your own Assetto Corsa installation works as well: drop a folder from `content/cars` or `content/tracks`.
@@ -82,7 +86,7 @@ What is read from a mod:
 | | |
 | --- | --- |
 | Models | KN5 versions 4 to 6, with DDS, PNG and JPG textures |
-| Tracks | Layouts (`models_*.ini`), surfaces, grid slots, timing gates, the AI line for laps and the minimap |
+| Tracks | Layouts (`models_*.ini`), surfaces (including which count as track), grid slots, timing gates, the AI line for laps and the minimap |
 | Cars | Liveries, wheels, and power curve, weight, top speed and class from `ui_car.json`. From an unpacked `data` folder also gear ratios, drive layout, tyre grip, weight balance and centre of gravity |
 
 Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_car.json` are used instead), FMOD sound (engine sound is synthesised), animations, and Custom Shaders Patch extras. Normal maps are ignored to keep things fast.

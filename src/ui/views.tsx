@@ -4,6 +4,7 @@ import { MAX_PLAYERS, MAX_QUALIFYING, RALLY_GAP, type Mode, type Result } from '
 import { isBuiltin } from '../builtin.ts';
 import { clock } from '../game/hud.ts';
 import type { Quality } from '../game/stage.ts';
+import type { TouchMode } from '../game/touch.ts';
 import { Account, Leaderboard } from './account.tsx';
 import type { App } from './app.ts';
 import { Controllers } from './controllers.tsx';
@@ -225,6 +226,8 @@ function Garage({ app, kind }: P & { kind: 'car' | 'track' }) {
 function Settings({ app }: P) {
   return <div class="settings">
     <div class="options"><span>Gamepad or wheel</span><button onClick={() => app.open('controllers')}>Controllers</button></div>
+    <label class="field">On-screen controls<select value={app.saved.touch} onChange={(e) => app.setTouch({ touch: e.currentTarget.value as TouchMode })}><option value="auto">Automatic, on touch screens</option><option value="on">Always on</option><option value="off">Off</option></select></label>
+    {app.saved.touch !== 'off' && <label class="field">On-screen layout<select value={app.saved.joystick} onChange={(e) => app.setTouch({ joystick: e.currentTarget.value as 'left' | 'right' })}><option value="left">Joystick left, pedals right</option><option value="right">Joystick right, pedals left</option></select></label>}
     <label class="field"><span>Steering sensitivity <b>{Math.round(app.saved.sensitivity * 100)}%</b></span>
       <input type="range" min={0.4} max={1.8} step={0.1} value={app.saved.sensitivity} onInput={(e) => app.setSensitivity(Number(e.currentTarget.value))} /></label>
     <p class="hint">Lower turns the wheel more gently when you press a key or move the stick. Higher reacts faster. A racing wheel is not affected.</p>

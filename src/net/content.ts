@@ -2,6 +2,7 @@ import type { LobbyState } from '../../shared/protocol.ts';
 import { Pack } from '../ac/pack.ts';
 import { isBuiltin } from '../builtin.ts';
 import * as library from '../library.ts';
+import { apiBase } from './server.ts';
 
 /**
  * Keeps this browser in step with the mods a lobby uses: uploads what only we have, downloads the
@@ -50,7 +51,7 @@ export class ContentSync {
   private headers() { const a = this.auth(); return { 'x-lobby': a.code, 'x-token': a.token }; }
 
   private async fetchOrSend(key: string, job: { value: number; abort: AbortController }) {
-    const url = `/api/content/${key}`, { signal } = job.abort;
+    const url = `${apiBase}/api/content/${key}`, { signal } = job.abort;
     const local = await library.get(key);
     if (local) {
       this.have.add(key);

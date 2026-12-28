@@ -1,4 +1,5 @@
 import { decodeState, RECORD_BYTES, type CarState, type ClientMessage, type LobbyState, type ServerMessage } from '../../shared/protocol.ts';
+import { wsUrl } from './server.ts';
 
 export interface NetEvents {
   state(s: LobbyState): void;
@@ -29,7 +30,7 @@ export class NetClient {
   now() { return Date.now() + this.offset; }
 
   open(first: ClientMessage) {
-    const ws = (this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`));
+    const ws = (this.ws = new WebSocket(wsUrl()));
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
       ws.send(JSON.stringify(first));

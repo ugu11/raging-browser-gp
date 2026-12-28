@@ -16,6 +16,15 @@ For development, `npm run dev` starts the server and Vite with live reload (http
 
 Friends on your network can open `http://<your-ip>:8080`. To play over the internet, run it on any host with Node behind an HTTPS proxy that passes WebSockets through.
 
+### With the page on Vercel
+
+Vercel can serve the game itself, but not the lobbies: they need one server that stays on, keeps rooms in memory and stores mods. Run that part on any host that keeps a Node process alive.
+
+1. Deploy this repository to the Node host as a **single instance**. Build with `npm install && npm run build`, start with `npm start`. Set `ALLOWED_ORIGINS=https://<your-game>.vercel.app` and `TRUST_PROXY=1`.
+2. Import the same repository in Vercel and set `VITE_SERVER_URL=https://<your-node-host>` before building. `vercel.json` covers the rest.
+
+If you do not need Vercel, step 1 alone is enough: that server also serves the game.
+
 ## Driving
 
 | Key | |
@@ -58,6 +67,7 @@ Environment variables for the server:
 | `MAX_MOD_MB` | 1024 | Largest single mod |
 | `MAX_STORE_MB` | 20480 | Total mod storage |
 | `MOD_TTL_MINUTES` | 60 | How long unused mods are kept |
+| `ALLOWED_ORIGINS` | none | Comma-separated addresses the game is served from, when not this server |
 | `TRUST_PROXY` | off | Set to `1` behind a reverse proxy so join throttling sees real addresses |
 
 ## How it fits together

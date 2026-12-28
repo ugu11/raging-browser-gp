@@ -9,7 +9,8 @@ import { zipSync } from 'fflate';
 import { chromium } from 'playwright-core';
 import { buildBuiltinCar, buildBuiltinTrack } from '../src/builtin.ts';
 
-const PORT = 8099, out = 'test/output', tmp = mkdtempSync(join(tmpdir(), 'rbgp-'));
+// GAME_URL tests a page served from somewhere other than the game server.
+const PORT = 8099, GAME = process.env.GAME_URL ?? 'http://localhost:8099', out = 'test/output', tmp = mkdtempSync(join(tmpdir(), 'rbgp-'));
 mkdirSync(out, { recursive: true });
 const enc = (s) => new TextEncoder().encode(s), read = async (p, f) => new Uint8Array(await p.read(f));
 const carZip = join(tmp, 'car.zip'), trackZip = join(tmp, 'track.zip');
@@ -37,7 +38,7 @@ const player = async (name) => {
 const button = (p, name) => p.getByRole('button', { name, exact: true });
 try {
   const [a, b] = await Promise.all([player('Ana'), player('Bo')]);
-  await a.goto(`http://localhost:${PORT}/?debug`);
+  await a.goto(`${GAME}/?debug`);
   await button(a, 'Change car').click();
   await a.setInputFiles('input[type=file]', process.env.CAR_MOD ?? carZip);
   await a.getByText('Added Imported Coupe.').waitFor();
@@ -53,7 +54,7 @@ try {
   const code = await a.locator('.invite b').textContent();
   assert.match(code, /^[A-Z2-9]{6}$/);
 
-  await b.goto(`http://localhost:${PORT}/?debug#${code}`);
+  await b.goto(`${GAME}/?debug#${code}`);
   await button(b, 'Join lobby').click();
   await b.getByRole('textbox', { name: 'Password' }).fill('box box');
   await button(b, 'Join lobby').click();

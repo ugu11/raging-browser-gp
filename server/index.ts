@@ -15,12 +15,23 @@ const content = new ContentStore(resolve(env.DATA_DIR ?? join(import.meta.dirnam
 });
 await content.open();
 
+/** Sites other than this server that may use it, e.g. the Vercel address the game is served from. */
+const origins = new Set((env.ALLOWED_ORIGINS ?? '').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean));
+
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml' };
 
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://x');
     const api = /^\/api\/content\/([^/]+)$/.exec(url.pathname);
+    const origin = req.headers.origin;
+    if (api && origin && origins.has(origin)) {
+      res.setHeader('access-control-allow-origin', origin);
+      res.setHeader('vary', 'Origin');
+      if (req.method === 'OPTIONS') {
+        return void res.writeHead(204, { 'access-control-allow-methods': 'GET, HEAD, PUT', 'access-control-allow-headers': 'x-lobby, x-token, content-type', 'access-control-max-age': '86400' }).end();
+      }
+    }
     if (api) return await content.handle(req, res, api[1]!);
     if (url.pathname === '/api/health') return void res.end('ok');
     if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405).end();

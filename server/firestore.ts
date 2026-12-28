@@ -5,7 +5,10 @@ export type Fields = Record<string, Value>;
 export interface Doc { data: Fields; /** state of the document, to be handed back as `unless` */ version: string }
 /** `data` null deletes. `unless` is what must still hold: a version, or false for "does not exist yet". */
 export interface Write { path: string; data: Fields | null; unless?: string | false }
-export interface FirestoreConfig { project: string; base?: string; account?: { client_email: string; private_key: string; token_uri: string } }
+export interface FirestoreConfig { project: string; database?: string; base?: string; account?: { client_email: string; private_key: string; token_uri: string } }
+
+/** A Firebase project can hold several databases; this is the one the game uses unless told otherwise. */
+const DATABASE = 'raging-browser-gp';
 
 /** Somebody else changed the document first. */
 export class Conflict extends Error {}
@@ -35,17 +38,18 @@ export class Firestore {
   private base: string;
   private account: FirestoreConfig['account'];
   private token: { value: Promise<string>; until: number } | null = null;
-  constructor({ project, base = 'https://firestore.googleapis.com', account }: FirestoreConfig) {
-    this.docs = `projects/${project}/databases/(default)/documents`;
+  constructor({ project, database = DATABASE, base = 'https://firestore.googleapis.com', account }: FirestoreConfig) {
+    this.docs = `projects/${project}/databases/${database}/documents`;
     this.base = `${base}/v1`;
     this.account = account;
   }
   static fromEnv(env: NodeJS.ProcessEnv): Firestore | undefined {
+    const database = env.FIRESTORE_DATABASE?.trim() || undefined;
     // The emulator from the Firebase tools takes any project and needs no key.
-    if (env.FIRESTORE_EMULATOR_HOST) return new Firestore({ project: 'demo-raging', base: `http://${env.FIRESTORE_EMULATOR_HOST}` });
+    if (env.FIRESTORE_EMULATOR_HOST) return new Firestore({ project: 'demo-raging', database, base: `http://${env.FIRESTORE_EMULATOR_HOST}` });
     if (!env.FIREBASE_SERVICE_ACCOUNT?.trim()) return undefined;
     const account = readServiceAccount(env.FIREBASE_SERVICE_ACCOUNT);
-    return new Firestore({ project: account.project_id, account });
+    return new Firestore({ project: account.project_id, database, account });
   }
 
   private async signIn(): Promise<string> {

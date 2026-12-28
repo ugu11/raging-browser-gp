@@ -26,7 +26,7 @@ describe('service account', () => {
     expect(Firestore.fromEnv({})).toBeUndefined();
   });
   it('signs in with a valid token once and reuses it', async () => {
-    let signIns = 0, claims: Record<string, unknown> = {};
+    let signIns = 0, asked = '', claims: Record<string, unknown> = {};
     const google = createServer(async (q, r) => {
       let text = '';
       for await (const c of q) text += c;
@@ -36,6 +36,7 @@ describe('service account', () => {
         signIns++;
         return void r.end(JSON.stringify(createVerify('RSA-SHA256').update(`${h}.${c}`).verify(publicKey, s, 'base64url') ? { access_token: 'yes' } : { error: 'invalid_grant' }));
       }
+      asked = q.url!;
       if (q.headers.authorization !== 'Bearer yes') return void r.writeHead(401).end('{}');
       r.writeHead(404).end('{"error":{"status":"NOT_FOUND","message":"Document \\"projects/p/databases/(default)/documents/x/y\\" not found."}}');
     });
@@ -43,6 +44,9 @@ describe('service account', () => {
     const base = await listen(google), db = new Firestore({ project: 'p', base, account: file(`${base}/token`) });
     expect(await Promise.all([db.get('x/y'), db.get('x/y')])).toEqual([null, null]);
     expect(signIns).toBe(1);
+    expect(asked).toBe('/v1/projects/p/databases/raging-browser-gp/documents/x/y');
+    await new Firestore({ project: 'p', database: '(default)', base, account: file(`${base}/token`) }).get('x/y');
+    expect(asked).toBe('/v1/projects/p/databases/(default)/documents/x/y');
     expect(claims).toMatchObject({ iss: 'a@b', aud: `${base}/token`, scope: 'https://www.googleapis.com/auth/datastore' });
   });
 });

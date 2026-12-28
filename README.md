@@ -66,7 +66,7 @@ Drivers can create an account with a name and a password. While they are signed 
 Accounts and times are kept in Firestore. To turn them on:
 
 1. In the [Firebase console](https://console.firebase.google.com) create a project. Analytics is not needed.
-2. Open **Firestore Database** and choose **Create database**. Keep the name `(default)`, pick a location near your players and start in **production mode**. Only the game server talks to the database, so its rules can stay closed.
+2. Open **Firestore Database** and choose **Create database**. Name it `raging-browser-gp`, pick a location near your players and start in **production mode**. Only the game server talks to the database, so its rules can stay closed.
 3. Under **Project settings**, **Service accounts**, choose **Generate new private key**. This downloads a JSON file. It gives full access to the project: do not commit or share it.
 4. Set `FIREBASE_SERVICE_ACCOUNT` on the game server to the whole contents of that file, then restart it. In `.env`, put it between single quotes. It does not belong on Vercel.
 
@@ -151,6 +151,7 @@ Environment variables for the server. `npm start` also reads them from a `.env` 
 | `MOD_TTL_MINUTES` | 60 | How long unused mods are kept |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_KEY_ID`, `S3_SECRET` | none | Bucket for the admin catalogue. Set all four or none |
 | `FIREBASE_SERVICE_ACCOUNT` | none | Turns on accounts and leaderboards. The service account key, as JSON |
+| `FIRESTORE_DATABASE` | `raging-browser-gp` | Name of the Firestore database, if yours is called something else |
 | `S3_REGION` | from the endpoint | Only if your provider asks for one |
 | `CATALOG_CACHE_MB` | 1024 | Disk used to cache mods from the bucket |
 | `ALLOWED_ORIGINS` | none | Comma-separated addresses the game is served from, when not this server |

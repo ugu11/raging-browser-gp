@@ -28,7 +28,7 @@ try {
   console.log('a new record with this car replaces the old one');
   // The next lap beats everybody.
   await slide(p, 2.4);
-  await p.getByText(/A new world record on Starter Raceway/).waitFor({ timeout: 60_000 });
+  await p.getByText(/number 1 on Starter Raceway, a new world record/).waitFor({ timeout: 60_000 });
   await p.locator('[data-id=worldBy]', { hasText: 'Mia' }).waitFor();
   await p.screenshot({ path: `${out}/records-beaten.png` });
   console.log('so does a new world record');

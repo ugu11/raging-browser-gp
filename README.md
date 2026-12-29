@@ -100,19 +100,34 @@ Barriers, posts and other cars are solid. Glancing hits scrape along, and catchi
 
 ### Types of race
 
-The host picks one of three types of race in the lobby:
+The host picks one of four types of race in the lobby:
 
 - **Laps**: a set number of laps, everyone starting together, as in GT or Formula racing. First over the line wins.
 - **Endurance**: a set time, from 5 minutes to 24 hours. The most laps wins. When time is up, everyone finishes the lap they are on. Cars that finish the same number of laps are ranked by when they crossed the line.
 - **Rally stage**: one run from start to finish against the clock. Drivers set off from the same spot 10 seconds apart and cannot touch each other. The board compares times at the same point of the stage, so − means they are faster than you there.
+- **Drift**: points for sliding instead of time. Everyone gets the same number of runs, drives at once and cannot touch each other. The best run counts, and the highest score wins. See [Drifting](#drifting).
 
-On a point-to-point road, a race of any type is one run to the end, so use a circuit for the first two. On a circuit, a rally stage is one lap.
+On a point-to-point road, a race of any type is one run to the end, so use a circuit for the first two. On a circuit, a rally stage is one lap. In a drift event a run is a lap of a circuit or the whole road, which starts again from the beginning for the next run.
 
 For laps and endurance the host can add **qualifying**, 1 to 10 laps. Everyone drives at the same time, without contact or slipstream, and gets a run-up so that the first lap is a flying one too. Your fastest valid lap decides where you start; without one you start behind those who have one. The host then starts the race. Changing your car in between puts you at the back.
 
 ### Time of day and weather
 
 Pick day or sunset, and clear, overcast or rain: under **Practice alone** for yourself, in the lobby as the host for everyone. The choice is remembered. It works on every track and only changes how things look and sound. Grip, lap times and leaderboards are the same in the rain as in the dry.
+
+### Drifting
+
+A slide counts when the car points at least 12 degrees away from where it is going, above about 32 km/h, on the road. More angle earns more, up to 40 degrees, and so does more speed, up to 90 km/h. Hard cornering alone earns nothing, and neither does sliding over the same piece of road twice in a run, so donuts do not pay.
+
+- **Zones**: purple stripes on the outside of corners. While the rear wheels are over them, points count double. They come from the edges in the track's AI line. Tracks without those have no zones and work the same otherwise.
+- **Multiplier**: slide the other way within 1.2 seconds and it goes up by one, to ×5 at most. Each slide has to last at least 0.4 seconds.
+- **Banking**: points are safe once the car has been straight for 1.2 seconds, or crosses the line. Spinning, stopping, hitting something hard, all four wheels off the road or a reset before that loses them. What is banked stays.
+
+If two drivers have the same best run, the second best decides. After the first driver has finished, the others get 90 seconds, or one and a half average laps where that is longer; runs they have completed by then still count. Lap times from a drift event never go on the leaderboards.
+
+To slide on tarmac, arrive at 80 to 110 km/h, steer in and hold the handbrake for about half a second. Then stay on the throttle and keep steering into the corner, with another tap of the handbrake when the car straightens. Power or lifting alone does not bring the tail out far enough. Sports and road cars with rear-wheel drive slide longest, front-wheel drive shortest.
+
+**Drift** under Practice alone lets you drive run after run against your own best on that track, which is kept in this browser.
 
 ### Track limits
 
@@ -245,6 +260,7 @@ Each browser simulates its own car and reports its own laps, so races and leader
 ```sh
 npm test                          # formats, physics, laps, lobby server
 node test/bench.ts                # handling figures for three reference cars
+node test/slides.ts               # how far and how long each kind of car slides on tarmac
 npm run build && npm run test:e2e # whole races of every type in two browsers, the admin page, accounts and normal maps (needs Chrome)
 npm run test:sound # renders and measures the sound, and writes samples to test/output (needs Chrome)
 ```

@@ -17,6 +17,7 @@ import * as account from '../net/account.ts';
 import * as catalog from '../net/catalog.ts';
 import { NetClient } from '../net/client.ts';
 import { ContentSync } from '../net/content.ts';
+import { bestRun, DRIFT_ALONE, saveRun } from './drift-runs.ts';
 import { Showroom } from './showroom.ts';
 
 interface Saved extends Outlook { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; grass: boolean; wheel: Wheel | null; wheelRange: number; touch: TouchMode; joystick: 'left' | 'right' }
@@ -310,10 +311,17 @@ export class App {
       return false;
     } finally { this.loadingRace = false; this.busy = null; this.changed(); }
   }
-  async practice() {
+  /** Practice is drifting. Kept for the restart button. */
+  private drifting = false;
+  async practice(drift = this.drifting) {
+    this.drifting = drift;
     await this.loadCatalog(2000);
     const { car, track, volume } = this.saved;
-    return this.enter(({ track: t, drivers }) => new RaceSession(this.stage, t, drivers, null, null, volume, () => this.toggleMenu()), [{ slot: 0, place: 0, name: 'You', car, me: true }], track, outlookOf(this.saved));
+    return this.enter(({ track: t, drivers }) => {
+      const session = new RaceSession(this.stage, t, drivers, drift ? DRIFT_ALONE : null, null, volume, () => this.toggleMenu());
+      if (session.drift) { session.drift.record = bestRun(track); session.onRun = (points) => saveRun(track, points); }
+      return session;
+    }, [{ slot: 0, place: 0, name: 'You', car, me: true }], track, outlookOf(this.saved));
   }
   private endSession() {
     this.session?.dispose();
@@ -394,7 +402,7 @@ export class App {
     const ok = await this.enter(({ track, drivers }) => new RaceSession(this.stage, track, drivers, s.settings, {
       now: () => net.now(),
       sendState: (b) => net.sendState(b),
-      lap: (laps, best, total, finished, penalty) => net.send({ t: 'lap', laps, best, total, finished, penalty }),
+      lap: (laps, best, total, finished, penalty, runs) => net.send({ t: 'lap', laps, best, total, finished, penalty, runs }),
       startAt: () => this.lobby?.startAt ?? null,
       collisions: s.settings.collisions,
       limits: s.settings.limits !== false,

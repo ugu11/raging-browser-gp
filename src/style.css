@@ -20,6 +20,8 @@ button[aria-pressed=true] { background: var(--ink); color: #fff; }
 .primary { background: var(--flag); }
 .primary:hover { background: #f2bd00; }
 .wide { width: 100%; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.guide { color: var(--soft); font-size: 16px; } .guide summary { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; } .guide p { margin-top: 6px; } .guide b { color: var(--ink); }
 .link { background: none; padding: 6px 0; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
 .link:hover { background: none; color: var(--ink); }
 :focus-visible { outline: 3px solid #1c52c8; outline-offset: 2px; }
@@ -79,6 +81,7 @@ kbd { font: inherit; font-weight: 600; color: var(--ink); }
 .switch { min-width: 116px; padding: 6px 0; }
 .switch[aria-checked=true] { background: var(--ink); color: #fff; }
 .results i { font-style: normal; font-weight: 700; font-size: 26px; width: 26px; }
+.results .runs { font-size: 15px; white-space: normal; max-width: 170px; }
 .results .times { display: grid; text-align: right; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .fastest { color: #7a2ea8 !important; font-weight: 600; }
 
@@ -121,6 +124,7 @@ progress::-webkit-progress-bar { background: #3a4147; } progress::-webkit-progre
 .board li::before { content: counter(p); display: inline-block; width: 30px; text-align: center; margin-right: 10px; }
 .board li b { margin-left: auto; padding-left: 18px; }
 .board .me { background: var(--flag); color: var(--ink); }
+.board .me b:not(:empty)::after { content: none; }
 .board .offline { opacity: .5; }
 .board .done span::after { content: " finished"; font-weight: 500; opacity: .8; }
 .timing { right: 24px; top: 18px; display: grid; gap: 1px; text-align: right; }
@@ -140,6 +144,18 @@ progress::-webkit-progress-bar { background: #3a4147; } progress::-webkit-progre
 .lights i { width: 44px; height: 44px; border-radius: 50%; background: #30363b; }
 .lights .on { background: #ff2a12; } .lights .go { background: #35d07f; }
 .net { left: 24px; bottom: 18px; font-size: 15px; opacity: .85; white-space: pre; }
+
+.drift { left: 50%; top: 18px; translate: -50% 0; min-width: 230px; padding: 6px 18px 9px; border-radius: 6px; background: rgb(20 24 27 / .62); text-align: center; text-shadow: none; }
+.drift .chain { display: flex; justify-content: center; align-items: center; gap: 10px; font-size: 46px; font-weight: 700; line-height: 1; }
+.drift .chain i { font-style: normal; font-size: 28px; padding: 2px 9px 3px; border-radius: 4px; background: var(--flag); color: var(--ink); }
+.drift .chain i:empty { display: none; }
+.drift .angle { height: 7px; margin: 7px 0 4px; background: rgb(255 255 255 / .2); }
+.drift .angle i { display: block; height: 100%; background: #fff; transform-origin: left; }
+.drift .say { font-size: 20px; font-weight: 600; white-space: pre; }
+.drift[data-state=zone] .angle i { background: #b58cff; } .drift[data-state=zone] .say { color: #cdb2ff; }
+.drift[data-state=link] .angle i { background: var(--flag); }
+.drift[data-state=banked] { background: var(--green); } .drift[data-state=lost] { background: var(--red); }
+.drift[data-state=banked] .angle, .drift[data-state=lost] .angle { display: none; }
 
 .touch { --in: max(18px, env(safe-area-inset-left), env(safe-area-inset-right)); inset: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; text-shadow: none; }
 .touch > * { position: absolute; pointer-events: auto; touch-action: none; }
@@ -165,7 +181,10 @@ progress::-webkit-progress-bar { background: #3a4147; } progress::-webkit-progre
 .touching .dash { bottom: 26px; gap: 10px; } .touching .gear { font-size: 60px; min-width: 38px; } .touching .dash p b { font-size: 34px; min-width: 56px; } .touching .revs { width: 130px; }
 .touching .net { left: 50%; translate: -50% 0; bottom: 4px; font-size: 12px; }
 .touching .note { font-size: 22px; }
+.touching:has(.drift:not([hidden])) .note { top: 36%; }
+.touching .drift { top: 58px; min-width: 190px; padding: 4px 12px 6px; } .touching .drift .chain { font-size: 30px; } .touching .drift .chain i { font-size: 20px; } .touching .drift .say { font-size: 14px; } .touching .drift .angle { height: 5px; margin: 4px 0 2px; }
 @media (orientation: portrait) {
+  .touching .drift { top: 24%; left: var(--edge); translate: none; }
   .touching .map { left: auto; right: var(--edge); top: 190px; }
   .touching .dash { bottom: 270px; }
   .touching .taps { top: auto; bottom: 350px; }

@@ -1,5 +1,7 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { CODE_LENGTH, CODE_RE, MAX_MINUTES, MAX_PLAYERS, MAX_QUALIFYING, MODES, PENALTY_SECONDS, RALLY_GAP, SEND_HZ, STATE_BYTES, outlookOf, type CarChoice, type ClientMessage, type LobbyState, type Player, type Result, type ServerMessage, type Settings } from '../shared/protocol.ts';
+import { compareRuns } from '../shared/drift.ts';
+import { cleanRuns } from './drift.ts';
 
 export interface Socket { send(data: string | Uint8Array): void; close(): void; buffered(): number }
 
@@ -14,6 +16,8 @@ interface Member extends Player {
   best: number | null;
   total: number | null;
   penalty: number;
+  /** Points of every finished drift run. */
+  runs: number[];
   latest: Uint8Array | null;
   dropTimer?: ReturnType<typeof setTimeout>;
 }
@@ -80,7 +84,7 @@ export class Lobby {
     for (let n = 2, base = name; this.members.some((m) => m.name === name); n++) name = `${base} ${n}`;
     const m: Member = {
       id: randomBytes(6).toString('hex'), token: randomBytes(24).toString('hex'), slot, name, car, socket,
-      ready: false, connected: true, loading: 0, racing: false, gridded: false, laps: 0, best: null, total: null, latest: null, penalty: 0,
+      ready: false, connected: true, loading: 0, racing: false, gridded: false, laps: 0, best: null, total: null, latest: null, penalty: 0, runs: [],
     };
     this.members.push(m);
     this.hostId ||= m.id;
@@ -165,7 +169,7 @@ export class Lobby {
         }
         if (!this.members.every((x) => x === m || x.ready || !x.connected)) return;
         this.order = [];
-        this.startRace(this.settings.qualifying > 0 && this.settings.mode !== 'rally');
+        this.startRace(this.settings.qualifying > 0 && this.settings.mode !== 'rally' && this.settings.mode !== 'drift');
         return;
       case 'gridded': m.gridded = true; this.checkGrid(); return;
       case 'lap': {
@@ -174,6 +178,11 @@ export class Lobby {
         if (best !== null && !(typeof best === 'number' && best > 0)) return;
         // Penalties come in whole steps and are never taken back.
         if (typeof penalty !== 'number' || !Number.isInteger(penalty / PENALTY_SECONDS) || penalty < m.penalty || penalty > 3600) return;
+        if (this.settings.mode === 'drift') {
+          const runs = laps <= this.settings.laps ? cleanRuns(msg.runs, m.runs, Math.floor(laps), Math.min(total, this.startAt === null ? 0 : (Date.now() - this.startAt) / 1000)) : null;
+          if (!runs) return;
+          m.runs = runs;
+        }
         m.laps = Math.floor(laps);
         m.best = best ?? m.best;
         m.penalty = this.settings.limits && !this.qualifying ? penalty : 0;
@@ -194,7 +203,7 @@ export class Lobby {
     this.phase = 'race';
     this.startAt = null;
     this.results = [];
-    for (const m of this.members) Object.assign(m, { racing: m.connected, gridded: false, ready: false, laps: 0, best: null, total: null, latest: null, penalty: 0 });
+    for (const m of this.members) Object.assign(m, { racing: m.connected, gridded: false, ready: false, laps: 0, best: null, total: null, latest: null, penalty: 0, runs: [] });
     this.broadcast();
     for (const m of this.members) if (m.racing) this.tell(m, { t: 'race' });
     this.raceTimer = setTimeout(() => this.lightsOn(), timing.gridWaitMs);
@@ -224,13 +233,14 @@ export class Lobby {
     const { mode } = this.settings, usual = timing.finishWaitMs;
     // The last to set off may still be waiting for their turn, and stages spread people out.
     if (mode === 'rally') return usual * 2 + RALLY_GAP * 1000 * (racing.length - 1);
-    if (mode !== 'endurance' && !this.qualifying) return usual;
+    if (mode !== 'endurance' && mode !== 'drift' && !this.qualifying) return usual;
     // Everyone gets to complete the lap they are on, however long the track is.
     const lap = Math.max(...racing.map((m) => m.best ?? 0), ...racing.map((m) => (m.total ? m.total / m.laps : 0)));
     return Math.max(usual, Math.min(30 * 60, lap * 1.5) * 1000);
   }
   private finish() {
     if (this.qualifying) return this.finishQualifying();
+    if (this.settings.mode === 'drift') return this.finishDrift();
     const progress = (m: Member) => (m.latest ? new DataView(m.latest.buffer, m.latest.byteOffset).getFloat32(38, true) || 0 : 0);
     const time = (m: Member) => (m.total === null ? null : m.total + m.penalty);
     // Endurance is about distance: a car that stopped on its last lap still beats one that covered less.
@@ -238,10 +248,19 @@ export class Lobby {
     this.results = this.members.filter((m) => m.racing)
       .sort((a, b) => laps(a, b) || (time(a) ?? Infinity) - (time(b) ?? Infinity) || b.laps - a.laps || progress(b) - progress(a))
       .map((m) => ({ id: m.id, name: m.name, car: m.car.name, time: time(m), bestLap: m.best, laps: m.laps, penalty: m.penalty }));
+    this.showResults();
+  }
+  private showResults() {
     this.stopRace();
     this.phase = 'results';
     for (const m of this.members) m.racing = false;
     this.broadcast();
+  }
+  private finishDrift() {
+    // Whoever ran out of time keeps the runs they finished. If every run is level, whoever was done first.
+    this.results = this.members.filter((m) => m.racing).sort((a, b) => compareRuns(a.runs, b.runs) || (a.total ?? 1e9) - (b.total ?? 1e9))
+      .map((m) => ({ id: m.id, name: m.name, car: m.car.name, time: m.total, bestLap: null, laps: m.laps, penalty: 0, runs: m.runs }));
+    this.showResults();
   }
   private finishQualifying() {
     // Without a valid lap you start behind those who have one.

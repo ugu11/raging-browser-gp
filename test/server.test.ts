@@ -113,7 +113,7 @@ describe('private lobbies', () => {
     expect(set({ mode: 'rally' }).mode).toBe('rally');
     expect(set({ mode: 'drag', minutes: 1e9 })).toMatchObject({ mode: 'laps', minutes: 20 });
   });
-  const start = (mode: 'laps' | 'endurance' | 'rally') => {
+  const start = (mode: 'laps' | 'endurance' | 'rally' | 'drift') => {
     const p = pair();
     p.a.send({ t: 'settings', settings: { ...p.a.state.settings, mode } });
     p.b.send({ t: 'ready', ready: true });
@@ -146,6 +146,35 @@ describe('private lobbies', () => {
     expect(a.state.phase).toBe('race');
     b.send({ t: 'lap', laps: 1, best: 190, total: 190, finished: true });
     expect(a.state.results.map((r) => r.time)).toEqual([190, 200]);
+  });
+  it('judges a drift event by the best run, then the second best', () => {
+    const { a, b } = start('drift'), lap = (x: typeof a, laps: number, runs: unknown, total = laps * 60) => x.send({ t: 'lap', laps, total, finished: laps === 3, runs: runs as number[] });
+    a.send({ t: 'gridded' }); b.send({ t: 'gridded' });
+    lap(a, 1, [2000]); lap(a, 2, [2000, 900]); lap(a, 3, [2000, 900, 100]);
+    expect(a.state.phase).toBe('race');
+    lap(b, 1, [500]);
+    lap(b, 2, [9000, 9000]); // the first run was worth 500
+    lap(b, 2, [500, 1e9]); // nobody is that quick
+    lap(b, 9, Array(9).fill(500)); // three runs were agreed
+    lap(b, 2, [500, 2000]); lap(b, 3, [500, 2000, 1000]);
+    expect(a.state.phase).toBe('results');
+    expect(a.state.results.map((r) => [r.name, r.runs, r.bestLap])).toEqual([['Ana 2', [500, 2000, 1000], null], ['Ana', [2000, 900, 100], null]]);
+    a.send({ t: 'back' });
+    b.send({ t: 'ready', ready: true });
+    a.send({ t: 'start' });
+    lap(b, 1, [70]); // starts from nothing again
+    lap(b, 2, [70, 0]);
+    b.send({ t: 'leave' });
+    lap(a, 3, [0, 0, 0]);
+    expect(a.state.results.map((r) => r.runs)).toEqual([[0, 0, 0]]);
+  });
+  it('ends a drift event some time after the first is done, and keeps the runs of the others', async () => {
+    const { a, b } = start('drift');
+    b.send({ t: 'lap', laps: 1, total: 0.02, finished: false, runs: [3000] });
+    a.send({ t: 'lap', laps: 3, total: 0.03, finished: true }); // an older page knows nothing of points
+    expect(a.state.phase).toBe('race');
+    await wait(90);
+    expect(a.state.results.map((r) => [r.name, r.runs, r.time])).toEqual([['Ana 2', [3000], null], ['Ana', [0, 0, 0], 0.03]]);
   });
   it('qualifies, lines the grid up by best lap, then races', () => {
     const { m, a, b, code } = pair(), ids = () => a.state.grid.map((id) => a.state.players.find((p) => p.id === id)!.name);
@@ -185,6 +214,14 @@ describe('private lobbies', () => {
     b.send({ t: 'ready', ready: true });
     a.send({ t: 'start' });
     expect(a.state.qualifying).toBe(false);
+  });
+  it('has no qualifying for drifting either', () => {
+    const { a, b } = pair();
+    a.send({ t: 'settings', settings: { ...a.state.settings, mode: 'drift', laps: 500, qualifying: 3 } });
+    expect(a.state.settings).toMatchObject({ mode: 'drift', laps: 3 });
+    b.send({ t: 'ready', ready: true });
+    a.send({ t: 'start' });
+    expect(a.state).toMatchObject({ phase: 'race', qualifying: false });
   });
   it('ignores malformed input', () => {
     const { a } = pair();

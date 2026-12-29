@@ -148,6 +148,21 @@ describe('accounts and leaderboards', () => {
     expect(await board(b.token)).toMatchObject({ total: 2, mine: { rank: 2, time: 61_000 }, rows: [{ name: a.name, time: 60_500 }, { name: b.name }] });
     expect(await board('', `${run}-other`)).toEqual({ rows: [], total: 0, mine: null });
   });
+  it('gives the best of each sector, and takes laps without', async () => {
+    const TR = { ...TRACK, layout: `${run}-sectors` }, [a, b, c] = await Promise.all([join('Pia'), join('Quin'), join('Rui')]);
+    const go = (who: SignedIn, time: number, sectors?: unknown) => call('POST', 'times', { track: TR, time, car: 'Starter GT', sectors }, who.token);
+    await go(a, 60_000);
+    expect((await board('', TR.layout)).sectors).toBeUndefined();
+    // Sectors that do not add up do not cost the driver the time.
+    expect((await go(b, 61_000, [20_000, 20_000, 20_000])).body.improved).toBe(true);
+    expect((await board('', TR.layout)).sectors).toBeUndefined();
+    await go(b, 60_900, [20_000, 21_000, 19_900]); await go(c, 62_000, [22_000, 20_500, 19_500]);
+    expect(await board('', TR.layout)).toMatchObject({ total: 3, sectors: [20_000, 20_500, 19_500] });
+    expect((await call('GET', `times?track=${TR.key}&layout=${TR.layout}&car=starter%20gt`)).body.sectors).toEqual([20_000, 20_500, 19_500]);
+    // They go with the lap they belong to.
+    await go(c, 59_000);
+    expect((await board('', TR.layout)).sectors).toEqual([20_000, 21_000, 19_900]);
+  });
   it('ranks drivers beyond the visible rows', async () => {
     const TR = { ...TRACK, layout: `${run}-full` }, a = await join('Hal');
     await drive(a, 90_000, TR);

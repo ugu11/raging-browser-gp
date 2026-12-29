@@ -19,7 +19,7 @@ export interface Track {
   spline: Spline | null;
   /** Distance along the spline of the start/finish line. */
   startS: number;
-  /** Timing gates, start line first. Only used when there is no spline. */
+  /** Timing gates, start line first. They count laps when there is no spline, and mark the sectors. */
   gates: Gate[];
   spawns: Spawn[];
   /** How much of the sky reaches the ground. Worked out once the rest is loaded. */

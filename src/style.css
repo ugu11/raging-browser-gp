@@ -130,6 +130,10 @@ progress::-webkit-progress-bar { background: #3a4147; } progress::-webkit-progre
 .timing { right: 24px; top: 18px; display: grid; gap: 1px; text-align: right; }
 .timing div { display: flex; justify-content: end; gap: 12px; align-items: baseline; }
 .timing b { font-size: 23px; min-width: 96px; }
+.sectors { display: grid; grid-template-columns: repeat(var(--n), minmax(74px, auto)); gap: 2px; justify-content: end; margin-top: 6px; text-shadow: none; text-align: left; }
+.sectors li { display: grid; padding: 2px 7px 3px; line-height: 1.1; background: rgb(20 24 27 / .72); }
+.sectors span { font-size: 14px; font-weight: 600; } .timing .sectors b { font-size: 19px; min-width: 0; }
+.sectors [data-tone=purple] { background: #9a2fd4; } .sectors [data-tone=green] { background: #1fce6a; color: var(--ink); } .sectors [data-tone=yellow] { background: #ffd60a; color: var(--ink); }
 .map { right: 24px; bottom: 20px; width: 190px; height: 190px; }
 .dash { left: 50%; bottom: 24px; translate: -50% 0; display: flex; align-items: end; gap: 18px; }
 .gear { font-size: 88px; line-height: .78; min-width: 54px; text-align: center; }
@@ -175,7 +179,8 @@ progress::-webkit-progress-bar { background: #3a4147; } progress::-webkit-progre
 .swapped .pedals [data-pedal=throttle] { grid-area: 2 / 1; } .swapped .pedals [data-pedal=brake] { grid-area: 2 / 2; }
 .touching .board, .touching .timing { font-size: 15px; top: 8px; } .touching .board { left: var(--edge); min-width: 150px; } .touching .timing { right: var(--edge); }
 .hud { --edge: max(18px, env(safe-area-inset-left), env(safe-area-inset-right)); }
-.touching .timing b { font-size: 18px; min-width: 76px; }
+.touching .timing { line-height: 1.15; } .touching .timing b { font-size: 18px; min-width: 76px; }
+.touching .sectors { grid-template-columns: repeat(var(--n), minmax(56px, auto)); margin-top: 3px; } .touching .sectors li { padding: 1px 5px 2px; line-height: 1; } .touching .sectors span { font-size: 12px; } .touching .timing .sectors b { font-size: 15px; min-width: 0; }
 .touching .lights { top: 60px; padding: 8px; } .touching .lights i { width: 34px; height: 34px; }
 .touching .map { width: 96px; height: 96px; right: auto; bottom: auto; top: 8px; left: calc(var(--edge) + 162px); }
 .touching .dash { bottom: 26px; gap: 10px; } .touching .gear { font-size: 60px; min-width: 38px; } .touching .dash p b { font-size: 34px; min-width: 56px; } .touching .revs { width: 130px; }
@@ -185,7 +190,7 @@ progress::-webkit-progress-bar { background: #3a4147; } progress::-webkit-progre
 .touching .drift { top: 58px; min-width: 190px; padding: 4px 12px 6px; } .touching .drift .chain { font-size: 30px; } .touching .drift .chain i { font-size: 20px; } .touching .drift .say { font-size: 14px; } .touching .drift .angle { height: 5px; margin: 4px 0 2px; }
 @media (orientation: portrait) {
   .touching .drift { top: 24%; left: var(--edge); translate: none; }
-  .touching .map { left: auto; right: var(--edge); top: 190px; }
+  .touching .map { left: auto; right: var(--edge); top: 234px; }
   .touching .dash { bottom: 270px; }
   .touching .taps { top: auto; bottom: 350px; }
   .touching .lights { top: 24%; }

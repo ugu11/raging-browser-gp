@@ -139,6 +139,8 @@ Keep at least one wheel on the road or kerb. With all four off, the lap no longe
 
 Drivers can create an account with a name and a password. While they are signed in, their best valid lap on each track goes on its leaderboard, from practice and from races, along with the car they drove. Races with track limits switched off do not count. Every layout has its own board. Behind it is a board for each car, by the car's name, and the server keeps where the car went on a lap that sets a record. Driving without an account works as before.
 
+While you drive, the lap is split into sectors: at the timing lines the track brings along, or else into three equal parts. Each turns purple (REC) when it is faster than anyone's on the leaderboard, green (PB) when it is your own best with that car, and yellow, with the time lost, when it is slower. Sectors of an invalid lap have no colour, and neither laps with a setup nor races without track limits are compared with the leaderboard.
+
 Accounts and times are kept in Firestore. To turn them on:
 
 1. In the [Firebase console](https://console.firebase.google.com) create a project. Analytics is not needed.

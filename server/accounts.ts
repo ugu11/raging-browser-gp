@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { BOARD_ROWS, checkName, checkPassword, LAP_LIMITS, type Board, type BoardRow, type Ghost, type SignedIn, type TimeSaved } from '../shared/accounts.ts';
+import { areSectors, bestSectors, BOARD_ROWS, checkName, checkPassword, LAP_LIMITS, type Board, type BoardRow, type Ghost, type SignedIn, type TimeSaved } from '../shared/accounts.ts';
 import { isLap, LAP_TEXT } from '../shared/lap.ts';
 import { Conflict, type Doc, type Fields, type Firestore, type Write } from './firestore.ts';
 import { clean, readJson } from './json.ts';
@@ -9,7 +9,7 @@ import { HASH } from './receive.ts';
 /*
  * accounts/{lower-case name}: name, password (scrypt), createdAt, sessions { token hash: expiry }, best { board: ms }
  * boards/{hash of track and layout}: track, layout, name
- * boards/{...}/times/{lower-case name}: name, time (ms), car, at
+ * boards/{...}/times/{lower-case name}: name, time (ms), car, at, sectors ("ms,ms,ms", not on older ones)
  * boards/{...}/ghosts/{lower-case name}: time, carKey, lap. Written when the lap is a record, and only shown while it is one
  * carboards/{hash of track, layout and car}: board, track, layout, name, car. Its times and ghosts are like those of boards
  */
@@ -216,7 +216,7 @@ export class Accounts {
   private async rows({ id, all, car }: Place): Promise<{ at: number; rows: BoardRow[]; total: number }> {
     const known = this.boards.get(id);
     if (known && Date.now() - known.at < FRESH_MS) return known;
-    const read = async () => (await this.db!.lowest(boardPath(id), 'times', 'time', BOARD_ROWS)).map((r) => ({ name: String(r.name), time: Number(r.time), car: String(r.car), at: Number(r.at) }));
+    const read = async () => (await this.db!.lowest(boardPath(id), 'times', 'time', BOARD_ROWS)).map((r) => ({ name: String(r.name), time: Number(r.time), car: String(r.car), at: Number(r.at), ...(r.sectors && { sectors: String(r.sectors).split(',').map(Number) }) }));
     // Times from before cars had boards of their own are only on the one for everybody.
     const [own, everybody] = await Promise.all([read(), all ? this.rows({ id: all }) : null]);
     const older = (everybody?.rows ?? []).filter((r) => r.car.toLowerCase() === car!.toLowerCase() && !own.some((o) => o.name === r.name && o.time <= r.time));
@@ -233,7 +233,7 @@ export class Accounts {
   private async board(req: IncomingMessage, url: URL): Promise<Board> {
     const place = placeOf(url), b = this.bearer(req), got = b && (await this.read(b.key)), { rows, total } = await this.rows(place);
     const mine = got && got.account.sessions[b.session]! > Date.now() ? got.account.best[place.id] ?? rows.find((r) => r.name === got.account.name)?.time : undefined;
-    return { rows, total, mine: mine === undefined ? null : { rank: await this.rank(place, mine), time: mine } };
+    return { rows, total, mine: mine === undefined ? null : { rank: await this.rank(place, mine), time: mine }, sectors: bestSectors(rows) };
   }
   /** The lap behind the best time of a board, if it came with one. */
   private async ghost(url: URL): Promise<Ghost | null> {
@@ -250,7 +250,7 @@ export class Accounts {
     if (!Number.isInteger(time) || time < LAP_LIMITS[0] || time > LAP_LIMITS[1]) throw new Refused(400, 'That is not a lap time');
     const car = carName(b.car), track = { track: t.key as string, layout: t.layout as string, name: clean(t.name, 80) }, own = carBoardOf(track.track, track.layout, car), places: Place[] = [{ id }, { id: own, all: id, car }];
     // A lap that cannot be shown is no reason to turn the time away.
-    const lap = typeof b.lap === 'string' && isLap(Buffer.from(b.lap, 'base64'), time / 1000) ? b.lap : '', carKey = typeof b.carKey === 'string' && /^[\w-]{1,80}$/.test(b.carKey) ? b.carKey : '';
+    const lap = typeof b.lap === 'string' && isLap(Buffer.from(b.lap, 'base64'), time / 1000) ? b.lap : '', carKey = typeof b.carKey === 'string' && /^[\w-]{1,80}$/.test(b.carKey) ? b.carKey : '', sectors = areSectors(b.sectors, time) ? b.sectors.join() : '';
     const records = await Promise.all(places.map(async (p) => { const best = lap && (await this.rows(p)).rows[0]; return !!lap && (!best || time < best.time); }));
     const saved = await this.change(key, (a) => {
       if (!(a.sessions[session]! > Date.now())) throw new Refused(401, 'Sign in again');
@@ -260,7 +260,7 @@ export class Accounts {
       for (const p of better) a.best[p.id] = time;
       return { result: done(), also: better.flatMap((p): Write[] => [
         { path: boardPath(p.id), data: p.all ? { ...track, board: id, car } : track },
-        { path: timePath(p.id, key), data: { name: a.name, time, car, at: Date.now() } },
+        { path: timePath(p.id, key), data: { name: a.name, time, car, at: Date.now(), ...(sectors && { sectors }) } },
         ...(records[places.indexOf(p)] ? [{ path: ghostPath(p.id, key), data: { time, carKey, lap } }] : []),
       ]) };
     });

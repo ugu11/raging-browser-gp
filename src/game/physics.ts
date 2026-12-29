@@ -50,7 +50,7 @@ const curve = (slip: number) => Math.sin(1.4 * Math.atan(2.0845 * slip));
 const press = (downforce: number, v2: number) => Math.min(MAX_PRESS, downforce * v2);
 export const isLoose = (s: Surface) => s.kind === 'sand' || s.kind === 'grass';
 /** A road of gravel, dirt or grass that is there to be driven on. Run-off beside a track is not one: it only has to slow cars down. */
-const looseRoad = (s: Surface) => isLoose(s) && (s.valid ?? s.drag < 0.2);
+export const looseRoad = (s: Surface) => isLoose(s) && (s.valid ?? s.drag < 0.2);
 /**
  * Share of its grip on tarmac that a tyre with friction `mu` keeps on a surface. Many mods call their gravel nearly as
  * grippy as tarmac, so on loose roads what the mod says only shades it, and slicks find next to nothing to bite on.

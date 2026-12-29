@@ -36,7 +36,7 @@ export function wetShader(shader: Shader) {
 export const WET_ROAD = `if (wet.x > 0.0) {
       gWet = wet.x * rainedOn(cameraPosition - (vec4(vViewPosition, 0.0) * viewMatrix).xyz, vec3(0.0, 1.0, 0.0)) * gFlat;
       float gDry = gOn * exp(-vLine.x * vLine.x * 0.2);
-      float gLevel = (gBroad.g - 0.5) * 0.8 + (gMid.r - 0.5) * 0.55 + clamp(vLow * 3.0, -0.25, 0.25) + 0.12 * gOn * (1.0 - smoothstep(0.3, 2.2, vLine.w)) - 0.45 * gDry;
+      float gLevel = (gBroad.g - 0.5) * 0.8 + (gMid.r - 0.5) * 0.55 + clamp(vLow * 2.2, -0.25, 0.06) + 0.12 * gOn * (1.0 - smoothstep(0.3, 2.2, vLine.w)) - 0.45 * gDry;
       gPool = gWet * smoothstep(0.13, 0.2, gLevel) * smoothstep(0.985, 0.998, vGround.z);
       float gFilm = gWet * (0.75 + 0.25 * smoothstep(-0.15, 0.13, gLevel)) * (1.0 - 0.35 * gDry);
       diffuseColor.rgb *= 1.0 - 0.64 * gFilm - 0.08 * gPool;
@@ -65,7 +65,7 @@ export function dress(group: THREE.Object3D) {
   for (const { material: m } of group.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>[]) {
     const p = m.userData.plain as { kind: Ground | null; dry: THREE.Color } | undefined;
     if (!p) continue;
-    m.color.copy(p.dry).multiplyScalar(1 - damp * (p.kind === 'paved' ? 0.48 : 0.25));
+    m.color.copy(p.dry).multiplyScalar(1 - damp * (p.kind === 'paved' ? 0.34 : 0.25));
     if (p.kind === 'grass') m.color.multiply(tint.setRGB(...green));
   }
 }

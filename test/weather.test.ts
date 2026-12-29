@@ -12,7 +12,7 @@ import { conditionsOf } from '../src/game/conditions.ts';
 import { Dust, LEVELS, stirred, Trail } from '../src/game/dust.ts';
 import { CALM, DROPS, Rain } from '../src/game/rain.ts';
 import { layWater } from '../src/game/rubber.ts';
-import { squash } from '../src/game/stage.ts';
+import { squash, Stage } from '../src/game/stage.ts';
 import { CARS, flat, spawn } from './bench.ts';
 import { dds, gpu } from './helpers.ts';
 
@@ -76,7 +76,7 @@ describe('wet surfaces', () => {
     const part = (kind: 'paved' | 'grass' | null) => { const m = new THREE.MeshLambertMaterial({ color: 0x808080 }); plain(m, kind); return new THREE.Mesh(new THREE.BufferGeometry(), m); };
     const [road, grass, wall] = [part('paved'), part('grass'), part(null)], g = new THREE.Group().add(road, grass, wall), was = road.material.color.clone();
     wet.value.x = 1; dress(g); dress(g);
-    expect(road.material.color.g).toBeCloseTo(was.g * 0.52);
+    expect(road.material.color.g).toBeCloseTo(was.g * 0.66);
     expect(wall.material.color.g).toBeCloseTo(was.g * 0.75);
     wet.value.x = 0; dress(g);
     for (const m of [road, grass, wall]) for (const k of ['r', 'g', 'b'] as const) expect(m.material.color[k]).toBeCloseTo(was[k], 6);
@@ -159,5 +159,20 @@ describe('what was chosen', () => {
     expect(load()).toMatchObject({ name: 'Bo', time: 'day', weather: 'clear' });
     delete kept.rbgp;
     expect(load()).toMatchObject({ time: 'day', weather: 'clear' });
+  });
+});
+
+describe('the frame-rate governor', () => {
+  it('thins rain first, then grass, then resolution, and brings them back the other way round', () => {
+    vi.stubGlobal('document', { hidden: false });
+    const rain = { share: 1 }, grass = { share: 1 }, s = Object.assign(Object.create(Stage.prototype), { rain, grass, scale: 1, slow: 0, fast: 0, holdUntil: 0, frame: 1 / 60, postOn: true }) as { govern(dt: number, now: number): void; scale: number };
+    const seen: string[] = [];
+    let now = 0;
+    const run = (dt: number, seconds: number) => { for (let t = 0; t < seconds; t += dt) { s.govern(dt, (now += dt * 1000)); const v = `${rain.share} ${grass.share} ${s.scale.toFixed(1)}`; if (seen.at(-1) !== v) seen.push(v); } };
+    run(1 / 40, 5);
+    expect(seen.slice(0, 5)).toEqual(['1 1 1.0', '0.35 1 1.0', '0.35 0.5 1.0', '0.35 0 1.0', '0.35 0 0.9']);
+    run(1 / 60, 120);
+    expect(seen.at(-1)).toBe('1 1 1.0');
+    expect(seen.at(-2)).toBe('0.35 1 1.0');
   });
 });

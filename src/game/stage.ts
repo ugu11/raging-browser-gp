@@ -186,8 +186,9 @@ export class Stage {
       camera.updateProjectionMatrix();
     }
     this.distant.target.position.setX(Infinity); // has to be drawn anew
-    // With shadows the light goes where the camera does. Without, a high sun shines straight down, which suits their absence, but a low one cannot.
-    if (!reach) { this.sun.target.position.set(0, 0, 0); this.sun.position.copy(SUN.y > 0.5 ? this.sky.up : SUN); }
+    // With shadows the light goes where the camera does. Without, a high sun shines straight down, which suits their absence. A low one
+    // cannot, but comes from a little higher than it stands, or the road would get next to nothing of it.
+    if (!reach) { this.sun.target.position.set(0, 0, 0); this.sun.position.copy(SUN.y > 0.5 ? this.sky.up : SUN).setY(Math.max(SUN.y, 0.36)); }
   }
   get limits(): TextureLimits {
     const p = PRESETS[this.quality];

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { LobbyManager } from '../server/lobby.ts';
+import { LobbyManager } from '../server/rooms.ts';
 import type { ClientMessage, LobbyState, ServerMessage } from '../shared/protocol.ts';
 import { loadCar } from '../src/ac/car.ts';
 import type { Surface } from '../src/ac/collider.ts';

@@ -16,20 +16,27 @@ For development, `npm run dev` starts the server and Vite with live reload (http
 
 Friends on your network can open `http://<your-ip>:8080`. To play over the internet, run it on any host with Node behind an HTTPS proxy that passes WebSockets through.
 
-### On Render, free
+### On Vercel
 
-`render.yaml` describes the whole service. Push this repository to GitHub, then in Render choose **New**, **Blueprint** and pick it. Render asks for the admin password, the four bucket values (see [Keeping them in a bucket](#keeping-them-in-a-bucket)) and the Firebase key (see [Accounts and leaderboards](#accounts-and-leaderboards)). Leave out what you do not want.
+`vercel.json` describes everything: the pages, and one function (`api/index.ts`) with the whole game server, lobbies included. Import this repository in Vercel, then:
 
-A free service sleeps after 15 minutes without traffic and takes about a minute to wake. Open lobbies are lost when that happens. Render's free plan also includes little outbound traffic (5 GB a month when this was written), so set the bucket's CORS rules. Mods added on the admin page count once, on their way to the bucket. Mods players bring to a lobby themselves pass through the server for each driver.
+1. **Redis for the lobbies.** In the project, open **Storage** and create a Redis database, in Frankfurt if you can choose. Connected to the project it sets `REDIS_URL`. Vercel runs several copies of the server and ends each connection after 5 minutes, so lobbies cannot live in its memory. Without Redis everything but lobbies works.
+2. **A bucket for mods**, see [Keeping them in a bucket](#keeping-them-in-a-bucket). Vercel has no disk. Mods that players bring to a lobby go there too, under `lobby/`, and are deleted some time after the lobby has ended, when somebody next uploads one.
+3. Under **Settings**, **Environment Variables**, set `ADMIN_PASSWORD`, the four `S3_` values and `FIREBASE_SERVICE_ACCOUNT` (see [Accounts and leaderboards](#accounts-and-leaderboards)). Remove `VITE_SERVER_URL` if it is there from when the server lived elsewhere.
+4. Deploy again: variables only count for deployments made after they were set.
 
-### With the page on Vercel
+The server runs in Frankfurt; `regions` in `vercel.json` changes that. Keep Redis in the same place.
 
-Vercel can serve the game itself, but not the lobbies: they need one server that stays on, keeps rooms in memory and stores mods. Run that part on any host that keeps a Node process alive.
+Good to know:
 
-1. Deploy this repository to the Node host as a **single instance**. Build with `npm install && npm run build`, start with `npm start`. Set `ALLOWED_ORIGINS=https://<your-game>.vercel.app`, `TRUST_PROXY` (see [Settings](#settings)) and, for the admin page, `ADMIN_PASSWORD`.
-2. Import the same repository in Vercel and set `VITE_SERVER_URL=https://<your-node-host>` before building. `vercel.json` covers the rest.
+- Before a connection reaches its limit the game opens the next one and moves over, also in the middle of a race.
+- A mod can have up to 400 MB, and sending it must not take longer than 5 minutes.
+- The free plan includes a certain amount of server time each month. Lobbies use it while somebody is in them; solo driving does not.
+- With a paid plan you can raise `maxDuration` in `vercel.json`. Set `CONNECTION_SECONDS` to the same number.
 
-If you do not need Vercel, step 1 alone is enough: that server also serves the game.
+### The page and the server apart
+
+The page can also be served from one place and the server run in another. Build the page with `VITE_SERVER_URL=https://<your-server>` and set `ALLOWED_ORIGINS=https://<your-page>` on the server, together with `TRUST_PROXY` (see [Settings](#settings)). A server without Redis keeps lobbies in memory, so run a **single instance** of it. `render.yaml` is a description of such a server for Render.
 
 ## Driving
 
@@ -144,7 +151,7 @@ Keep at least one wheel on the road or kerb. With all four off, the lap no longe
 
 Drivers can create an account with a name and a password. While they are signed in, their best valid lap on each track goes on its leaderboard, from practice and from races, along with the car they drove. Races with track limits switched off do not count. Every layout has its own board. Behind it is a board for each car, by the car's name, and the server keeps where the car went on a lap that sets a record. In practice and in qualifying the world record of the track, and the one with your car, stand below your own times. Driving without an account works as before.
 
-`/leaderboard` lists the record of every track, and can be narrowed to a track, a car or both. The address keeps the choice, so you can share it. It shows up to 200 tracks, in alphabetical order. The server remembers what it read and only reads again where a time changed; changes made by hand in the Firebase console show after an hour, or a restart.
+`/leaderboard` lists the record of every track, and can be narrowed to a track, a car or both. The address keeps the choice, so you can share it. It shows up to 200 tracks, in alphabetical order. The server remembers what it read and only reads again where a time changed; changes made by hand in the Firebase console show after an hour, or a restart (on Vercel after two minutes).
 
 While you drive, the lap is split into sectors: at the timing lines the track brings along, or else into three equal parts. Each turns purple (REC) when it is faster than anyone's on the leaderboard, green (PB) when it is your own best with that car, and yellow, with the time lost, when it is slower. Sectors of an invalid lap have no colour, and neither laps with a setup nor races without track limits are compared with the leaderboard.
 
@@ -153,7 +160,7 @@ Accounts and times are kept in Firestore. To turn them on:
 1. In the [Firebase console](https://console.firebase.google.com) create a project. Analytics is not needed.
 2. Open **Firestore Database** and choose **Create database**. Name it `raging-browser-gp`, pick a location near your players and start in **production mode**. Only the game server talks to the database, so its rules can stay closed.
 3. Under **Project settings**, **Service accounts**, choose **Generate new private key**. This downloads a JSON file. It gives full access to the project: do not commit or share it.
-4. Set `FIREBASE_SERVICE_ACCOUNT` on the game server to the whole contents of that file, then restart it. In `.env`, put it between single quotes. It does not belong on Vercel.
+4. Set `FIREBASE_SERVICE_ACCOUNT` on the game server to the whole contents of that file, then restart it. In `.env`, put it between single quotes. It never belongs in a variable that starts with `VITE_`.
 
 Passwords are stored as salted scrypt hashes. No e-mail address is asked for, so there is no reset link: on the admin page, under **Drivers**, you can set a new password, remove someone's times or delete an account. Drivers can delete their own account too.
 
@@ -188,7 +195,7 @@ Any S3-compatible storage works: Backblaze B2, Cloudflare R2, Amazon S3. The ser
 3. Create an application key limited to that bucket, with read and write access.
 4. On the server set `S3_ENDPOINT` (such as `s3.eu-central-003.backblazeb2.com`), `S3_BUCKET`, `S3_KEY_ID` and `S3_SECRET`.
 
-Mods that players bring to a lobby themselves do not go to the bucket. They stay on the server's disk while the lobby needs them.
+Mods that players bring to a lobby themselves stay on the server's disk while the lobby needs them. Only on Vercel, which has none, do they go to the bucket.
 
 What is read from a mod:
 
@@ -245,7 +252,7 @@ Environment variables for the server. `npm start` also reads them from a `.env` 
 | `PORT` | 8080 | |
 | `ADMIN_PASSWORD` | none | Turns on `/admin`. At least 8 characters |
 | `DATA_DIR` | `./data` | Admin catalogue and temporary mod storage |
-| `MAX_MOD_MB` | 1024 | Largest single mod |
+| `MAX_MOD_MB` | 1024, on Vercel 400 | Largest single mod |
 | `MAX_STORE_MB` | 20480 | Total for mods shared in lobbies |
 | `MAX_CATALOG_MB` | 20480 | Total for mods added on the admin page |
 | `MOD_TTL_MINUTES` | 60 | How long unused mods are kept |
@@ -254,8 +261,10 @@ Environment variables for the server. `npm start` also reads them from a `.env` 
 | `FIRESTORE_DATABASE` | `raging-browser-gp` | Name of the Firestore database, if yours is called something else |
 | `S3_REGION` | from the endpoint | Only if your provider asks for one |
 | `CATALOG_CACHE_MB` | 1024 | Disk used to cache mods from the bucket |
+| `REDIS_URL` | none | Keeps lobbies in Redis, so that several servers can share them. Needed on Vercel |
+| `CONNECTION_SECONDS` | 300 | Vercel only: how long a connection may last, as in `maxDuration` |
 | `ALLOWED_ORIGINS` | none | Comma-separated addresses the game is served from, when not this server |
-| `TRUST_PROXY` | off | Behind a reverse proxy, so join and sign-in throttling sees real addresses. `1` reads `X-Forwarded-For`; behind Cloudflare, Render included, use `cf-connecting-ip` |
+| `TRUST_PROXY` | off | Not needed on Vercel. Behind a reverse proxy, so join and sign-in throttling sees real addresses. `1` reads `X-Forwarded-For`; behind Cloudflare, Render included, use `cf-connecting-ip` |
 
 ## How it fits together
 
@@ -265,6 +274,8 @@ Environment variables for the server. `npm start` also reads them from a `.env` 
 - `server/accounts.ts`, `server/records.ts`, `server/firestore.ts`: accounts, leaderboards and the database behind them
 - `src/leaderboard.tsx`: the page with the records of every track
 - `src/net`, `server`, `shared`: lobbies, 30 Hz car state relay, mod transfer
+- `server/rooms.ts`, `server/redis.ts`: who is connected to which server, and lobbies that several servers share
+- `api/index.ts`: the server as a Vercel function; `server/index.ts` runs the same one on your own machine
 - `src/builtin.ts`: generates the starter car and track as real KN5 mods
 
 Each browser simulates its own car and reports its own laps, so races and leaderboards are built for friends, not for strangers who might cheat.
@@ -276,5 +287,6 @@ npm test                          # formats, physics, laps, lobby server
 node test/bench.ts                # handling figures for three reference cars
 node test/slides.ts               # how far and how long each kind of car slides on tarmac
 npm run build && npm run test:e2e # whole races of every type in two browsers, the admin page, accounts and normal maps (needs Chrome)
+npm run test:vercel               # lobbies and the admin page on a stand-in for Vercel (needs Chrome and redis-server)
 npm run test:sound # renders and measures the sound, and writes samples to test/output (needs Chrome)
 ```

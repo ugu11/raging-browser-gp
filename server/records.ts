@@ -4,8 +4,8 @@ import type { Fields, Firestore } from './firestore.ts';
 
 /** Firestore charges for each document read, so there is an end to what one look at the page can cost. */
 const MAX_TRACKS = 200, MAX_CAR_BOARDS = 2000, AT_ONCE = 10;
-/** This server is the only one that writes times and says so in `saved` and `removed`. The hour is for changes made by hand. */
-const KEEP_MS = 3600_000;
+/** Times this server writes show at once, through `saved` and `removed`. This is for changes made by hand, and for those of other servers. */
+const KEEP_MS = 3600_000, KEEP_SHARED_MS = 120_000;
 
 interface TrackBoard { track: string; layout: string; name: string; best?: Promise<{ rows: BoardRow[]; total: number }> }
 interface CarBoard { board: string; car: string; best?: Promise<BoardRow | undefined> }
@@ -25,7 +25,8 @@ function once<T>(at: { best?: Promise<T> }, read: () => Promise<T>): Promise<T> 
 export class Records {
   private db: Firestore;
   private known: { until: number; is: Promise<Known> } | null = null;
-  constructor(db: Firestore) { this.db = db; }
+  private keep: number;
+  constructor(db: Firestore, several = false) { this.db = db; this.keep = several ? KEEP_SHARED_MS : KEEP_MS; }
 
   private load(): Promise<Known> {
     if (this.known && this.known.until > Date.now()) return this.known.is;
@@ -36,7 +37,7 @@ export class Records {
       for (const c of cars) add(known, c, String(c.car));
       return known;
     };
-    const mine = { until: Date.now() + KEEP_MS, is: read() };
+    const mine = { until: Date.now() + this.keep, is: read() };
     this.known = mine;
     mine.is.catch(() => { if (this.known === mine) this.known = null; });
     return mine.is;

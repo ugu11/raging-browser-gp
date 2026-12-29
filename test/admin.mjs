@@ -80,9 +80,7 @@ try {
   if (process.env.S3_ENDPOINT) {
     await new Promise((r) => { server.once('exit', r); server.kill(); });
     server = await start('new-disk');
-    await a.reload();
-    await a.getByLabel('Password').fill(PASSWORD);
-    await button(a, 'Sign in').click();
+    await a.reload(); // still signed in
     await a.getByText('Our Ring').waitFor();
     if (process.env.EXPECT_DIRECT === '0') await a.getByText('The bucket does not accept downloads').waitFor();
     else assert.equal(await a.getByText('The bucket does not accept downloads').count(), 0);

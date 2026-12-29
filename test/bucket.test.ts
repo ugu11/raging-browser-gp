@@ -24,7 +24,7 @@ it('reads its settings, and says which are missing', () => {
 
 describe('catalogue in a bucket', () => {
   const store = new Map<string, Buffer>(), PASSWORD = 'correct horse', limits = { file: 9000, total: 9000, cache: 3500 };
-  let s3: Server, bucket: Bucket, broken = 0, status = 503, puts = 0;
+  let s3: Server, bucket: Bucket, broken = 0, only = '', status = 503, puts = 0;
   const servers: Server[] = [];
   const open = async (b = bucket) => {
     const dir = await mkdtemp(join(tmpdir(), 'rbgp-')), c = new Catalog(dir, PASSWORD, limits, b);
@@ -47,7 +47,7 @@ describe('catalogue in a bucket', () => {
       const chunks: Buffer[] = [];
       for await (const c of q) chunks.push(c as Buffer);
       const body = Buffer.concat(chunks), key = q.url!.split('?')[0]!;
-      if (broken > 0) { broken--; return void r.writeHead(status).end('<Code>Trouble</Code>'); }
+      if (broken > 0 && (!only || only === q.method)) { broken--; return void r.writeHead(status).end('<Code>Trouble</Code>'); }
       if (q.method === 'PUT') {
         puts++;
         if (q.headers['x-amz-content-sha256'] !== createHash('sha256').update(body).digest('hex') || Number(q.headers['content-length']) !== body.length) return void r.writeHead(400).end();
@@ -61,7 +61,7 @@ describe('catalogue in a bucket', () => {
     await new Promise<void>((ok) => s3.listen(0, ok));
     bucket = new Bucket({ endpoint: `http://localhost:${(s3.address() as AddressInfo).port}`, bucket: 'mods', keyId: 'id', secret: 'secret' });
   });
-  beforeEach(() => { store.clear(); broken = 0; status = 503; puts = 0; });
+  beforeEach(() => { store.clear(); broken = 0; only = ''; status = 503; puts = 0; });
   afterAll(() => { s3.close(); servers.forEach((s) => s.close()); vi.restoreAllMocks(); });
 
   it('survives losing the disk, and keeps its cache small', async () => {
@@ -88,6 +88,7 @@ describe('catalogue in a bucket', () => {
     broken = 2;
     expect((await s.admin('PUT', `/${a.key}`, a.b)).status).toBe(201);
     status = 403;
+    only = 'PUT';
     broken = 1;
     const res = await s.admin('PATCH', `/${a.key}`, '{"name":"Lost"}');
     expect([res.status, (await res.json() as { error: string }).error]).toEqual([502, 'Not saved. Storage answered 403 Trouble']);
@@ -96,10 +97,19 @@ describe('catalogue in a bucket', () => {
     expect((await s.admin('DELETE', `/${a.key}`)).status).toBe(502);
     expect(await s.list()).toHaveLength(1);
   });
+  it('builds on what another server saved, and keeps its hands off when it cannot tell', async () => {
+    const one = await open(), two = await open(), a = await make('A'), b = await make('B');
+    await one.admin('PUT', `/${a.key}`, a.b);
+    expect((await two.admin('PUT', `/${b.key}`, b.b)).status).toBe(201);
+    expect((await (await one.admin('GET')).json() as CatalogItem[]).map((i) => i.key)).toEqual([a.key, b.key]);
+    status = 403; only = 'GET'; broken = 1;
+    expect((await one.admin('PATCH', `/${a.key}`, '{"name":"No"}')).status).toBe(503);
+    expect(JSON.parse(String(store.get('/mods/catalog/catalog.json')))).toHaveLength(2);
+  });
   it('never replaces a catalogue it could not read', async () => {
     store.set('/mods/catalog/catalog.json', Buffer.from('[]'));
     status = 403;
-    broken = 1;
+    broken = 99;
     const s = await open(), a = await make('A');
     expect((await s.admin('PUT', `/${a.key}`, a.b)).status).toBe(503);
     expect((await s.admin('GET')).status).toBe(503);

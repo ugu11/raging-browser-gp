@@ -58,7 +58,7 @@ function Admin() {
     const { name } = pack.manifest;
     setBusy({ text: `Checking ${name}` });
     const key = await hashBlob(pack.blob);
-    const res = await sendFile(`${apiBase}/api/admin/catalog/${key}`, pack.blob, { authorization: `Bearer ${sessionStorage.getItem(TOKEN)}` }, (f) => setBusy({ text: `Sending ${name} ${Math.round(f * 100)}%`, f }));
+    const res = await sendFile(`/api/admin/catalog/${key}`, pack.blob, { authorization: `Bearer ${sessionStorage.getItem(TOKEN)}` }, (f) => setBusy({ text: `Sending ${name} ${Math.round(f * 100)}%`, f }));
     let item = answer<CatalogItem>(res.status, res.text);
     if (pack.manifest.kind === 'track' && !item.outlines) {
       const outlines: Record<string, string> = {};

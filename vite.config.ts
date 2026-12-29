@@ -23,6 +23,6 @@ export default defineConfig({
   build: { target: 'es2022', chunkSizeWarningLimit: 1500, rolldownOptions: { input: ['index.html', 'admin.html', 'leaderboard.html'] } },
   server: {
     host: true,
-    proxy: { '/api': 'http://localhost:8080', '/ws': { target: 'ws://localhost:8080', ws: true } },
+    proxy: { '/api': { target: 'http://localhost:8080', ws: true } },
   },
 });

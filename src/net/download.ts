@@ -1,4 +1,6 @@
+import { UPLOAD_CHUNK, type UploadAnswer, type UploadRequest } from '../../shared/upload.ts';
 import { hashBlob } from '../library.ts';
+import { wsUrl } from './server.ts';
 
 /** Reads a content pack to the end, reporting progress, and refuses it unless it matches its hash. */
 export async function readPack(res: Response, key: string, progress: (f: number) => void): Promise<Blob> {
@@ -18,17 +20,35 @@ export async function readPack(res: Response, key: string, progress: (f: number)
   return blob;
 }
 
-/** XMLHttpRequest because fetch cannot report upload progress. */
-export function sendFile(url: string, blob: Blob, headers: Record<string, string>, progress?: (f: number) => void, signal?: AbortSignal): Promise<{ status: number; text: string }> {
+/** Fetches a pack from the bucket if the server knows a link to it, and otherwise, or when the bucket refuses this site, through the server. */
+export async function fetchDirect(url: string | undefined, through: () => Promise<Response>, key: string, progress: (f: number) => void, signal?: AbortSignal): Promise<Blob> {
+  const detour = async () => readPack(await through(), key, progress);
+  return url ? fetch(url, { signal }).then((r) => readPack(r, key, progress)).catch(() => { signal?.throwIfAborted(); return detour(); }) : detour();
+}
+
+/** Sends a file in pieces over a WebSocket: hosts such as Vercel refuse requests of more than a few MB. */
+export function sendFile(path: string, blob: Blob, headers: Record<string, string>, progress?: (f: number) => void, signal?: AbortSignal): Promise<UploadAnswer> {
   return new Promise((ok, fail) => {
-    const x = new XMLHttpRequest();
-    x.open('PUT', url);
-    for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
-    signal?.addEventListener('abort', () => x.abort());
-    if (progress) x.upload.onprogress = (e) => progress(e.loaded / (e.total || 1));
-    x.onload = () => ok({ status: x.status, text: x.responseText });
-    x.onerror = () => fail(new Error('Upload was interrupted'));
-    x.onabort = () => fail(new Error('Upload cancelled'));
-    x.send(blob);
+    const ws = new WebSocket(wsUrl());
+    let over = false;
+    const end = (error?: string) => { over = true; ws.close(); if (error) fail(new Error(error)); };
+    signal?.addEventListener('abort', () => end('Upload cancelled'));
+    ws.onmessage = (e) => { ok(JSON.parse(String(e.data)) as UploadAnswer); end(); };
+    ws.onclose = () => { if (!over) end('Upload was interrupted'); };
+    ws.onopen = async () => {
+      ws.send(JSON.stringify({ t: 'upload', path, size: blob.size, headers } satisfies UploadRequest));
+      try {
+        for (let at = 0; at < blob.size && !over;) {
+          // Read a few MB at a time, and keep little waiting so that the progress shown is what has really left.
+          const part = await blob.slice(at, at + 64 * UPLOAD_CHUNK).arrayBuffer();
+          for (let o = 0; o < part.byteLength && !over; o += UPLOAD_CHUNK) {
+            while (ws.bufferedAmount > 32 * UPLOAD_CHUNK && !over) await new Promise((r) => setTimeout(r, 10));
+            if (!over) ws.send(part.slice(o, o + UPLOAD_CHUNK));
+            progress?.((at + o) / blob.size);
+          }
+          at += part.byteLength;
+        }
+      } catch { if (!over) end('The file could not be read'); }
+    };
   });
 }

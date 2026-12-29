@@ -71,7 +71,8 @@ export class Accounts {
   private requests = new Limiter(240, 60_000);
   private boards = new Map<string, { at: number; rows: BoardRow[]; total: number }>();
   private records: Records | undefined;
-  constructor(db: Firestore | undefined) { this.db = db; this.records = db && new Records(db); }
+  /** `several`: other copies of the server save times too. */
+  constructor(db: Firestore | undefined, several = false) { this.db = db; this.records = db && new Records(db, several); }
   get enabled() { return !!this.db; }
 
   async handle(req: IncomingMessage, res: ServerResponse, url: URL, ip: string, isAdmin: () => boolean) {

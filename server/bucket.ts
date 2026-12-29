@@ -40,18 +40,18 @@ export class Bucket {
     const [endpoint, bucket, keyId, secret] = need.map((k) => env[k]!.trim()) as [string, string, string, string];
     return new Bucket({ endpoint, bucket, keyId, secret, region: env.S3_REGION?.trim() });
   }
-  private path(key: string) { return `/${[this.config.bucket, ...key.split('/')].map(enc).join('/')}`; }
+  private path(key: string) { return `/${[this.config.bucket, ...(key ? key.split('/') : [])].map(enc).join('/')}`; }
   private stamp() { return new Date().toISOString().replace(/[-:]|\.\d+/g, ''); }
 
   /** Retries what is worth retrying: B2 answers 503 now and then and expects to be asked again. */
-  private async send(method: string, key: string, body?: Body, hash = sha('')): Promise<IncomingMessage> {
+  private async send(method: string, key: string, body?: Body, hash = sha(''), query = ''): Promise<IncomingMessage> {
     for (let attempt = 1; ; attempt++) {
       const stamp = this.stamp(), path = this.path(key), headers = { host: this.base.host, 'x-amz-content-sha256': hash, 'x-amz-date': stamp };
-      const s = sign({ method, path, query: '', headers, hash, stamp, region: this.region, secret: this.config.secret });
+      const s = sign({ method, path, query, headers, hash, stamp, region: this.region, secret: this.config.secret });
       const { host: _host, ...sent } = headers;
       let problem: string;
       try {
-        const res = await this.request(method, path, body, { ...sent, authorization: `AWS4-HMAC-SHA256 Credential=${this.config.keyId}/${s.scope}, SignedHeaders=${s.signed}, Signature=${s.signature}` });
+        const res = await this.request(method, query ? `${path}?${query}` : path, body, { ...sent, authorization: `AWS4-HMAC-SHA256 Credential=${this.config.keyId}/${s.scope}, SignedHeaders=${s.signed}, Signature=${s.signature}` });
         const status = res.statusCode!;
         if (status < 300 || (status === 404 && method !== 'PUT')) return res;
         const text = await textOf(res);
@@ -92,6 +92,18 @@ export class Bucket {
     try { await pipeline(r, createWriteStream(part)); await rename(part, path); }
     catch (e) { await rm(part, { force: true }); throw e; }
     return true;
+  }
+  async has(key: string): Promise<boolean> { const r = await this.send('HEAD', key); r.resume(); return r.statusCode !== 404; }
+  /** Everything whose name starts with `prefix`. */
+  async list(prefix: string): Promise<{ key: string; size: number; at: number }[]> {
+    const found: { key: string; size: number; at: number }[] = [];
+    for (let next = ''; ;) {
+      const query = `${next && `continuation-token=${enc(next)}&`}list-type=2&prefix=${enc(prefix)}`, xml = await textOf(await this.send('GET', '', undefined, undefined, query));
+      const tag = (s: string, name: string) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(s)?.[1] ?? '';
+      for (const [, c] of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) found.push({ key: tag(c!, 'Key'), size: Number(tag(c!, 'Size')), at: Date.parse(tag(c!, 'LastModified')) });
+      next = tag(xml, 'NextContinuationToken').replaceAll('&amp;', '&');
+      if (!next) return found;
+    }
   }
   async delete(key: string) { (await this.send('DELETE', key)).resume(); }
   /** A link that lets anyone holding it fetch this one object for a while. */

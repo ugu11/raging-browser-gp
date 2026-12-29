@@ -3,7 +3,7 @@ import { Pack } from '../ac/pack.ts';
 import { isBuiltin } from '../builtin.ts';
 import * as library from '../library.ts';
 import * as catalog from './catalog.ts';
-import { readPack, sendFile } from './download.ts';
+import { fetchDirect, sendFile } from './download.ts';
 import { apiBase } from './server.ts';
 
 /**
@@ -62,7 +62,7 @@ export class ContentSync {
       if (head.status === 404 && this.mine.has(key)) {
         this.uploading = true;
         try {
-          const r = await sendFile(url, local.blob, this.headers(), undefined, signal);
+          const r = await sendFile(`/api/content/${key}`, local.blob, this.headers(), undefined, signal);
           if (r.status >= 300) throw new Error(r.text || `Upload failed (${r.status})`);
         } finally { this.uploading = false; }
       }
@@ -76,13 +76,14 @@ export class ContentSync {
       return;
     }
     for (;;) {
-      const res = await fetch(url, { headers: this.headers(), signal });
+      const res = await fetch(`${apiBase}/api/content-link/${key}`, { headers: this.headers(), signal });
       if (res.status === 404 || res.status === 403) { // still being uploaded
         await new Promise((r) => setTimeout(r, 1500));
         signal.throwIfAborted();
         continue;
       }
-      const blob = await readPack(res, key, (f) => { job.value = f; this.report(); });
+      if (!res.ok) throw new Error((await res.text()) || `Download failed (${res.status})`);
+      const blob = await fetchDirect(res.status === 200 ? await res.text() : undefined, () => fetch(url, { headers: this.headers(), signal }), key, (f) => { job.value = f; this.report(); }, signal);
       await library.add(await Pack.open(blob), key, true);
       this.have.add(key);
       this.confirmed.add(key);

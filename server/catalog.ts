@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream, openAsBlob } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -15,6 +15,7 @@ import { HASH, receiveFile } from './receive.ts';
 const SESSION_MS = 12 * 3600_000, LOCKOUT_MS = 15 * 60_000, MAX_FAILURES = 8;
 const digest = (s: string) => createHash('sha256').update(s).digest();
 
+const RETRY_MS = 10_000;
 const INDEX = 'catalog/catalog.json', objectOf = (key: string) => `catalog/${key}`;
 
 /**
@@ -23,18 +24,20 @@ const INDEX = 'catalog/catalog.json', objectOf = (key: string) => `catalog/${key
  */
 export class Catalog {
   private dir: string;
-  private limits: { file: number; total: number; cache?: number };
+  private limits: { file: number; total: number; cache?: number; /** ms that other servers' changes may go unnoticed by players; for ever if left out */ fresh?: number };
   private password: Buffer | null;
   private items = new Map<string, CatalogItem>();
-  private sessions = new Map<string, number>();
   private failures = new Map<string, { count: number; until: number }>();
   private writing: Promise<void> = Promise.resolve();
   private incoming = 0;
   private bucket: Bucket | undefined;
   private ready = false;
+  private readAt = 0;
+  private failedAt = 0;
+  private reading: Promise<boolean> | null = null;
   private fetching = new Map<string, Promise<boolean>>();
 
-  constructor(dir: string, password: string, limits: { file: number; total: number; cache?: number }, bucket?: Bucket) {
+  constructor(dir: string, password: string, limits: { file: number; total: number; cache?: number; /** ms that other servers' changes may go unnoticed by players; for ever if left out */ fresh?: number }, bucket?: Bucket) {
     this.bucket = bucket;
     this.dir = dir; this.limits = limits;
     this.password = password.length >= 8 ? digest(password) : null;
@@ -47,20 +50,29 @@ export class Catalog {
       const saved = await readFile(join(this.dir, 'catalog.json'), 'utf8').catch(() => '[]');
       for (const i of JSON.parse(saved) as CatalogItem[]) if (await stat(join(this.dir, i.key)).catch(() => null)) this.items.set(i.key, i);
       this.ready = true;
-    } else await this.connect();
+    } else await this.fresh(0);
   }
-  /** Lobbies and solo driving work without the bucket, so a failure is retried instead of stopping the server. */
-  private async connect() {
-    try {
-      const saved = await this.bucket!.getText(INDEX);
-      for (const i of JSON.parse(saved ?? '[]') as CatalogItem[]) this.items.set(i.key, i);
-      this.ready = true;
-      console.log(`Catalogue loaded from the bucket: ${this.items.size} cars and tracks`);
-    } catch (e) {
-      console.error(`Catalogue unavailable, trying again in 30 seconds. ${(e as Error).message}`);
-      setTimeout(() => void this.connect(), 30_000).unref();
-    }
+  /** Reads the list again if it is older than `age`, as other servers may have changed it. False leaves what we had, which must not be saved then. */
+  private async fresh(age: number): Promise<boolean> {
+    if (!this.bucket || Date.now() - this.readAt < age) return true;
+    await this.writing.catch(() => {});
+    return (this.reading ??= (async () => {
+      try {
+        const saved = JSON.parse((await this.bucket!.getText(INDEX)) ?? '[]') as CatalogItem[];
+        this.items = new Map(saved.map((i) => [i.key, i]));
+        if (!this.ready) console.log(`Catalogue loaded from the bucket: ${this.items.size} cars and tracks`);
+        this.ready = true;
+        this.readAt = Date.now();
+        return true;
+      } catch (e) {
+        console.error(`Catalogue unavailable. ${(e as Error).message}`);
+        this.failedAt = Date.now();
+        return false;
+      } finally { this.reading = null; }
+    })());
   }
+  has(key: string) { return this.items.has(key); }
+  link(key: string) { return this.bucket?.link(objectOf(key)) ?? null; }
   /** Path of a pack we hold, visible or not: a lobby already using a hidden one should not break. */
   async pathOf(key: string): Promise<string | null> {
     if (!this.items.has(key)) return null;
@@ -104,9 +116,11 @@ export class Catalog {
     try { await this.save(); }
     catch (e) { before ? this.items.set(key, before) : this.items.delete(key); throw e; }
   }
+  /** Sessions are signed rather than remembered, so that they hold on every server and after a restart. */
+  private seal(until: string) { return createHmac('sha256', this.password!).update(`admin ${until}`).digest('hex'); }
   signedIn(req: IncomingMessage) {
-    const until = this.sessions.get(/^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '');
-    return !!until && until > Date.now();
+    const [, until, seal] = /^Bearer (\d{13})x([0-9a-f]{64})$/.exec(req.headers.authorization ?? '') ?? [];
+    return !!this.password && !!until && Number(until) > Date.now() && timingSafeEqual(Buffer.from(seal!), Buffer.from(this.seal(until)));
   }
 
   async handle(req: IncomingMessage, res: ServerResponse, path: string, ip: string) {
@@ -114,10 +128,11 @@ export class Catalog {
     const fail = (code: number, error: string) => { req.resume(); reply(code, { error }); };
     const [, area, key = ''] = /^\/api\/(catalog|catalog-link|admin\/login|admin\/catalog)(?:\/([^/]+))?$/.exec(path) ?? [];
     if (!area) return fail(404, 'Not found');
+    if (!area.startsWith('admin') && Date.now() - this.failedAt > RETRY_MS) await this.fresh(this.ready ? this.limits.fresh ?? Infinity : 0);
     if (area === 'catalog-link') {
       // Straight from the bucket when there is one, which spares this server the traffic.
       if (!this.items.get(key)?.visible) return fail(404, 'No longer available');
-      return reply(200, { url: this.bucket?.link(objectOf(key)) ?? null });
+      return reply(200, { url: this.link(key) });
     }
     if (area === 'catalog') {
       if (req.method !== 'GET') return fail(405, 'Not allowed');
@@ -132,7 +147,7 @@ export class Catalog {
     if (!this.password) return fail(403, 'The admin page is off. Set ADMIN_PASSWORD (8 characters or more) on the server and restart it');
     if (area === 'admin/login') return this.login(req, reply, fail, ip);
     if (!this.signedIn(req)) return fail(401, 'Sign in again');
-    if (!this.ready) return fail(503, 'The storage bucket cannot be read yet. The server log says why');
+    if (!(await this.fresh(0))) return fail(503, 'The storage bucket cannot be read right now. The server log says why');
     if (!key) return req.method === 'GET' ? reply(200, [...this.items.values()]) : fail(405, 'Not allowed');
     if (!HASH.test(key)) return fail(400, 'Bad content id');
     if (req.method === 'PUT') return this.upload(req, reply, fail, key);
@@ -165,10 +180,8 @@ export class Catalog {
       return fail(401, 'Wrong password');
     }
     this.failures.delete(ip);
-    for (const [t, until] of this.sessions) if (until < now) this.sessions.delete(t);
-    const token = randomBytes(32).toString('hex');
-    this.sessions.set(token, now + SESSION_MS);
-    reply(200, { token });
+    const until = String(now + SESSION_MS);
+    reply(200, { token: `${until}x${this.seal(until)}` });
   }
 
   private async upload(req: IncomingMessage, reply: (c: number, b: unknown) => void, fail: (c: number, e: string) => void, key: string) {
@@ -186,6 +199,7 @@ export class Catalog {
       const { files: _files, ...manifest } = (await Pack.open(await openAsBlob(path))).manifest;
       const item: CatalogItem = { key, size, manifest: { ...manifest, name: clean(manifest.name, 80) || manifest.id }, visible: true, addedAt: Date.now() };
       await this.bucket?.putFile(objectOf(key), path, key);
+      if (!(await this.fresh(0))) throw new Error('the storage bucket cannot be read right now'); // an upload can take minutes
       await this.commit(key, item);
       if (this.bucket) await this.trim(key);
       reply(201, item);

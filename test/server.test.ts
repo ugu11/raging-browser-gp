@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ContentStore } from '../server/content.ts';
-import { LobbyManager, timing } from '../server/lobby.ts';
+import { timing } from '../server/lobby.ts';
+import { LobbyManager } from '../server/rooms.ts';
 import { decodeState, encodeState, type ClientMessage, type LobbyState, type ServerMessage } from '../shared/protocol.ts';
 
 const car = { key: 'builtin-car', name: 'Starter GT' };
@@ -84,7 +85,7 @@ describe('private lobbies', () => {
     await wait(90);
     expect(again.state.hostId).toBe(b.last('joined').id);
     again.send({ t: 'leave' });
-    expect(m.lobbies.size).toBe(0);
+    expect(m.rooms.size).toBe(0);
   });
   it('runs a race: lights, relay, unfinished drivers, results', async () => {
     const { a, b } = pair();

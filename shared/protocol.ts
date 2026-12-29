@@ -89,10 +89,11 @@ export type ClientMessage =
   | { t: 'ping'; at: number };
 
 export type ServerMessage =
-  | { t: 'joined'; id: string; token: string; state: LobbyState }
+  /** `renew`: ms after which this connection is best replaced by a new one, on hosts that end it after a while. */
+  | { t: 'joined'; id: string; token: string; state: LobbyState; renew?: number }
   | { t: 'state'; state: LobbyState }
   | { t: 'race' }
-  | { t: 'error'; code: 'not-found' | 'password' | 'full' | 'bad-request' | 'slow-down' | 'kicked' | 'expired'; message: string }
+  | { t: 'error'; code: 'offline' | 'not-found' | 'password' | 'full' | 'bad-request' | 'slow-down' | 'kicked' | 'expired'; message: string }
   | { t: 'pong'; at: number; now: number };
 
 /*

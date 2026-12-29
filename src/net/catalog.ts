@@ -1,7 +1,7 @@
 import { effectiveManifest, type CatalogItem } from '../../shared/catalog.ts';
 import { Pack, type CarSpecs } from '../ac/pack.ts';
 import * as library from '../library.ts';
-import { readPack } from './download.ts';
+import { fetchDirect } from './download.ts';
 import { apiBase } from './server.ts';
 
 /** The cars and tracks this server offers to everyone. Files are fetched the first time they are used. */
@@ -30,10 +30,9 @@ export function fetchPack(key: string, progress: (f: number) => void): Promise<P
   if (!d) {
     const watch = new Set<(f: number) => void>();
     const run = async () => {
-      const tell = (f: number) => watch.forEach((w) => w(f)), through = async () => readPack(await fetch(`${apiBase}/api/catalog/${key}`), key, tell);
+      const tell = (f: number) => watch.forEach((w) => w(f));
       const { url } = await fetch(`${apiBase}/api/catalog-link/${key}`).then((r) => (r.ok ? r.json() : {}), () => ({})) as { url?: string };
-      // The bucket may not allow this site yet (CORS), so the server stays as the way round.
-      const blob = url ? await fetch(url).then((r) => readPack(r, key, tell)).catch(through) : await through();
+      const blob = await fetchDirect(url, () => fetch(`${apiBase}/api/catalog/${key}`), key, tell);
       const pack = await Pack.open(blob);
       await library.add(pack, key, true);
       return pack;

@@ -90,6 +90,13 @@ describe('wet surfaces', () => {
     expect(at(0)).toBeGreaterThan(0.02);
     expect(at(56)).toBeLessThan(-0.005);
   });
+  it('copes with roads so steep that one square holds many heights', () => {
+    const ys = [0, ...Array(5).fill(2.9), ...Array(20).fill(5.2)], g = new THREE.BufferGeometry(), m = new THREE.MeshLambertMaterial();
+    g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(ys.flatMap((y) => [1, y, 1])), 3));
+    m.userData.paved = true;
+    layWater({ group: new THREE.Group().add(new THREE.Mesh(g, m)) });
+    expect([...g.getAttribute('low').array].every(Number.isFinite)).toBe(true);
+  });
 });
 
 describe('rain', () => {

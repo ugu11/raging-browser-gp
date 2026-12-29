@@ -97,8 +97,10 @@ export function layWater({ group }: Pick<Track, 'group'>) {
     for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) { const o = near(squares.get(k + a * 65536 + b), v.y); if (o) { sum += o.y; n++; } }
     v.low = sum / n - v.y;
   }
+  // On a steep road the height of a square has moved on since its first points were counted, so here the closest one does, however far.
+  const closest = (l: Level[], y: number) => l.reduce((a, b) => (Math.abs(b.y - y) < Math.abs(a.y - y) ? b : a));
   for (const { geometry: g } of roads) {
     const pos = g.getAttribute('position');
-    g.setAttribute('low', new THREE.BufferAttribute(Float32Array.from({ length: pos.count }, (_, i) => near(squares.get(at(pos, i)), pos.getY(i))!.low), 1));
+    g.setAttribute('low', new THREE.BufferAttribute(Float32Array.from({ length: pos.count }, (_, i) => closest(squares.get(at(pos, i))!, pos.getY(i)).low), 1));
   }
 }

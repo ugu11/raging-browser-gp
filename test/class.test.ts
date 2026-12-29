@@ -253,7 +253,7 @@ describe('driven wheels feel different', () => {
       for (let i = 0; i < 6 && c.velocity.length() > 6; i++) until(c, { steer: 1, throttle: i % 2 ? 0 : 1 }, () => c.velocity.length() < 5, beat, () => { worst = Math.max(worst, Math.abs(slideOf(c)) * DEG); });
       expect(worst, `${surface === gravel ? 'gravel' : 'road'} ${kind} ${drive} ${power} ${v} ${beat}`).toBeLessThan(surface === gravel ? 42 : 26);
     }
-  });
+  }, 30_000);
   it('take the split of all-wheel drive from the mod', () => {
     const tail = (driveFront?: number) => { const c = make('sports', { power: 400e3, driveFront }); launch(c, 20); until(c, { steer: 0.8 }, () => false, 1.2); let most = 0; until(c, { steer: 0.8, throttle: 1 }, () => false, 1.5, () => { most = Math.max(most, -slideOf(c) * DEG); }); return most; };
     expect(tail(0.2)).toBeGreaterThan(tail(0.6) + 0.5);

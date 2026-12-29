@@ -13,6 +13,10 @@ import { clock } from '../game/hud.ts';
 import type { TouchMode } from '../game/touch.ts';
 import { Stage, type Quality } from '../game/stage.ts';
 import * as library from '../library.ts';
+import { cleanSetup, type Setup } from '../../shared/setup.ts';
+import { classOf } from '../ac/class.ts';
+import type { CarSpecs } from '../ac/pack.ts';
+import { canTune } from '../game/slide.ts';
 import * as account from '../net/account.ts';
 import * as catalog from '../net/catalog.ts';
 import { NetClient } from '../net/client.ts';
@@ -20,15 +24,16 @@ import { ContentSync } from '../net/content.ts';
 import { bestRun, DRIFT_ALONE, saveRun } from './drift-runs.ts';
 import { Showroom } from './showroom.ts';
 
-interface Saved extends Outlook { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; grass: boolean; wheel: Wheel | null; wheelRange: number; touch: TouchMode; joystick: 'left' | 'right' }
+interface CarSetup { on: boolean; setup: Setup }
+interface Saved extends Outlook { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; grass: boolean; wheel: Wheel | null; wheelRange: number; touch: TouchMode; joystick: 'left' | 'right'; /** Per car. Kept while switched off. */ setups: Record<string, CarSetup> }
 const DEFAULTS: Saved = {
   name: '', car: { key: BUILTIN_CAR, name: 'Starter GT', skin: 'Signal' }, track: { key: BUILTIN_TRACK, layout: '', name: 'Starter Raceway' },
-  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1, racingLine: true, grass: true, wheel: null, wheelRange: 0.4, touch: 'auto', joystick: 'left', ...outlookOf(null),
+  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1, racingLine: true, grass: true, wheel: null, wheelRange: 0.4, touch: 'auto', joystick: 'left', setups: {}, ...outlookOf(null),
 };
 const STORE = 'rbgp';
 export const load = (): Saved => { try { const s = JSON.parse(localStorage.getItem(STORE) ?? '{}'); return { ...DEFAULTS, ...s, ...outlookOf(s) }; } catch { return DEFAULTS; } };
 
-export type Dialog = 'cars' | 'tracks' | 'settings' | 'controllers' | 'menu' | 'account' | 'board' | null;
+export type Dialog = 'cars' | 'tracks' | 'settings' | 'controllers' | 'menu' | 'account' | 'board' | 'setup' | null;
 
 /** Application state and flow. Components read fields and call methods; `changed` re-renders. */
 export class App {
@@ -166,10 +171,26 @@ export class App {
   chooseCar(e: library.Entry, skin?: string) {
     const skins = e.manifest.skins ?? [];
     this.saved.car = { key: e.key, name: e.manifest.name, skin: skin ?? skins[Math.floor(Math.random() * skins.length)] };
+    this.useSetup();
+    void this.showCar();
+  }
+  /** The chosen car's figures, with its class. */
+  get specs(): CarSpecs | undefined {
+    const { key, name } = this.saved.car, m = this.cars.find((c) => c.key === key)?.manifest;
+    return m?.specs && { ...m.specs, class: classOf(m.specs, { id: m.id, name }) };
+  }
+  get setup(): CarSetup { return this.saved.setups[this.saved.car.key] ?? { on: false, setup: {} }; }
+  setSetup(change: Partial<CarSetup>) {
+    this.saved.setups = { ...this.saved.setups, [this.saved.car.key]: { ...this.setup, ...change } };
+    this.useSetup();
+  }
+  /** Puts the setup kept for the chosen car on it, and tells the lobby. */
+  private useSetup() {
+    const { on, setup } = this.setup, car = this.specs;
+    this.saved.car = { ...this.saved.car, setup: on ? (car && canTune(car) ? cleanSetup(setup) ?? {} : {}) : undefined };
     this.save();
     this.net?.send({ t: 'car', car: this.saved.car });
     this.changed();
-    void this.showCar();
   }
   chooseTrack(e: library.Entry, layout: string) {
     const l = e.manifest.layouts?.find((x) => x.id === layout);
@@ -276,7 +297,7 @@ export class App {
     for (const d of drivers) {
       // One broken car mod should not stop everyone from racing.
       const model = await this.model(d.car).catch((e) => { console.warn(e); return this.model(DEFAULTS.car); });
-      ready.push({ slot: d.slot, place: d.place, name: d.name, me: d.me, model });
+      ready.push({ slot: d.slot, place: d.place, name: d.name, me: d.me, model, setup: d.car.setup });
       await breathe();
     }
     step('Warming up', 0.95);
@@ -302,7 +323,8 @@ export class App {
       this.session.setGrass(this.saved.grass);
       this.session.onLine = (on) => { this.saved.racingLine = on; this.save(); this.changed(); };
       const mine = drivers.find((d) => d.me)!;
-      this.session.onBest = (lap) => void this.saveLap(choice, mine.car.name, lap);
+      // Times would not compare while cars can drive in two ways.
+      if (!mine.car.setup) this.session.onBest = (lap) => void this.saveLap(choice, mine.car.name, lap);
       this.stage.compile();
       return true;
     } catch (e) {

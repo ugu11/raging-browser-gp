@@ -208,6 +208,15 @@ describe('private lobbies', () => {
     a.send({ t: 'back' });
     expect(ids()).toEqual(['Ana', 'Ana 2', 'Cy']);
   });
+  it('passes a setup on within its limits, and none for cars that drive as before', () => {
+    const { a, b } = pair(), mine = () => b.state.players[0]!.car.setup;
+    expect(mine()).toBeUndefined();
+    a.send({ t: 'car', car: { ...car, setup: { power: 99, diff: 0.5, lock: 'x', wings: 3 } } as never });
+    expect(mine()).toEqual({ power: 1.6, diff: 0.5 });
+    a.send({ t: 'car', car: { ...car, setup: {} } });
+    expect(mine()).toEqual({});
+    for (const setup of [null, [], 'yes']) { a.send({ t: 'car', car: { ...car, setup } as never }); expect(mine()).toBeUndefined(); }
+  });
   it('has no qualifying for rally stages', () => {
     const { a, b } = pair();
     a.send({ t: 'settings', settings: { ...a.state.settings, mode: 'rally', qualifying: 3 } });

@@ -9,6 +9,7 @@ import { Account, Leaderboard } from './account.tsx';
 import type { App } from './app.ts';
 import { Controllers } from './controllers.tsx';
 import { DriftGuide, RunTimes } from './drift.tsx';
+import { CarSetup, setupName } from './setup.tsx';
 import { Outline } from './outline.tsx';
 
 type P = { app: App };
@@ -40,6 +41,7 @@ export function Root({ app }: P) {
     {app.dialog === 'tracks' && <Garage app={app} kind="track" />}
     {app.dialog === 'settings' && <Modal app={app} title="Settings"><Settings app={app} /></Modal>}
     {app.dialog === 'controllers' && <Modal app={app} title="Controllers"><Controllers app={app} /></Modal>}
+    {app.dialog === 'setup' && <Modal app={app} title="Setup" note={app.saved.car.name}><CarSetup app={app} /></Modal>}
     {app.dialog === 'account' && <Modal app={app} title="Your account"><Account app={app} /></Modal>}
     {app.dialog === 'board' && <Modal app={app} title="Best laps" note={app.boardTrack.name}><Leaderboard app={app} track={app.boardTrack} /></Modal>}
     {app.dialog === 'menu' && <Modal app={app} title="Paused" note={app.lobby ? 'The race carries on while this is open.' : undefined}>
@@ -145,7 +147,7 @@ function Lobby({ app }: P) {
     <div class="invite"><div><span>Lobby code</span><b>{l.code}</b></div><button onClick={copy}>{copied ? 'Link copied' : 'Copy invite link'}</button></div>
     <h2>Drivers <span>{l.players.length} of {MAX_PLAYERS}</span></h2>
     <ul class="drivers">{l.players.map((p) => <li key={p.id} class={p.id === me?.id ? 'me' : ''}>
-      <div><b>{p.name}</b><span>{p.car.name}</span></div>
+      <div><b>{p.name}</b><span>{[p.car.name, setupName(p.car.setup)].filter(Boolean).join(', ')}</span></div>
       <em class={p.ready ? 'ok' : ''}>{!p.connected ? 'Offline' : p.loading < 1 ? `Getting mods ${Math.round(p.loading * 100)}%` : p.id === l.hostId ? 'Host' : p.ready ? 'Ready' : 'Not ready'}</em>
       {host && p.id !== me?.id && <button class="link" aria-label={`Remove ${p.name}`} onClick={() => app.net!.send({ t: 'kick', id: p.id })}>Remove</button>}
     </li>)}</ul>
@@ -181,7 +183,7 @@ function Grid({ app }: P) {
     <h2>Starting grid <span>{l.settings.track.name}</span></h2>
     <ol class="results">{l.grid.map((id, i) => {
       const p = l.players.find((x) => x.id === id)!, best = l.results.find((r) => r.id === id)?.bestLap ?? null;
-      return <li key={id} class={id === app.net?.id ? 'me' : ''}><i>{i + 1}</i><div><b>{p.name}</b><span>{p.car.name}</span></div>
+      return <li key={id} class={id === app.net?.id ? 'me' : ''}><i>{i + 1}</i><div><b>{p.name}</b><span>{[p.car.name, setupName(p.car.setup)].filter(Boolean).join(', ')}</span></div>
         <div class="times"><b>{best === null ? 'No time' : clock(best)}</b>{best !== null && pole && best > pole && <span>+{(best - pole).toFixed(3)}</span>}</div></li>;
     })}</ol>
     <p class="hint">Changing your car now puts you at the back.</p>
@@ -212,6 +214,7 @@ function CarBar({ app }: P) {
   return <section class="carbar" aria-label="Your car">
     <div class="carname"><h2>{car.name}</h2>{s && <p>{Math.round(s.power / 745.7)} hp, {Math.round(s.mass)} kg, {s.drive}, {Math.round(s.topSpeed * 3.6)} km/h</p>}</div>
     {skins.length > 1 && <label class="field">Livery<select value={car.skin} onChange={(ev) => app.chooseCar(e!, ev.currentTarget.value)}>{skins.map((k) => <option key={k} value={k}>{k.replace(/_/g, ' ')}</option>)}</select></label>}
+    <button onClick={() => app.open('setup')}>Setup</button>
     <button onClick={() => app.open('cars')}>Change car</button>
   </section>;
 }

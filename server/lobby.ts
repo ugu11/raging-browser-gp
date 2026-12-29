@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { CODE_LENGTH, CODE_RE, MAX_MINUTES, MAX_PLAYERS, MAX_QUALIFYING, MODES, PENALTY_SECONDS, RALLY_GAP, SEND_HZ, STATE_BYTES, outlookOf, type CarChoice, type ClientMessage, type LobbyState, type Player, type Result, type ServerMessage, type Settings } from '../shared/protocol.ts';
 import { compareRuns } from '../shared/drift.ts';
+import { cleanSetup } from '../shared/setup.ts';
 import { cleanRuns } from './drift.ts';
 
 export interface Socket { send(data: string | Uint8Array): void; close(): void; buffered(): number }
@@ -30,7 +31,7 @@ const KEY_RE = /^(builtin-(car|track)|[0-9a-f]{64})$/;
 function cleanCar(c: unknown): CarChoice | null {
   const v = c as CarChoice | undefined;
   if (!v || typeof v.key !== 'string' || !KEY_RE.test(v.key)) return null;
-  return { key: v.key, name: text(v.name, 80) || 'Car', skin: v.skin ? text(v.skin, 120) : undefined };
+  return { key: v.key, name: text(v.name, 80) || 'Car', skin: v.skin ? text(v.skin, 120) : undefined, setup: cleanSetup(v.setup) ?? undefined };
 }
 function cleanSettings(s: unknown): Settings | null {
   const v = s as Settings | undefined;
@@ -140,10 +141,10 @@ export class Lobby {
       case 'car': {
         const car = cleanCar(msg.car);
         if (!car || this.phase === 'race') return;
-        if (car.key !== m.car.key) {
-          for (const x of this.members) x.loading = 0;
-          this.order = this.order.filter((id) => id !== m.id); // qualified in another car: to the back
-        }
+        const other = car.key !== m.car.key;
+        if (other) for (const x of this.members) x.loading = 0;
+        // Qualified in another car, or in one that drove differently: to the back.
+        if (other || JSON.stringify(car.setup) !== JSON.stringify(m.car.setup)) this.order = this.order.filter((id) => id !== m.id);
         m.car = car;
         m.ready = false;
         break;

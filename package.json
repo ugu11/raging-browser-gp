@@ -13,7 +13,7 @@
     "start": "node --env-file-if-exists=.env server/index.ts",
     "test": "vitest run",
     "test:sound": "node test/sound.mjs",
-    "test:e2e": "node test/e2e.mjs && node test/admin.mjs && node test/accounts.mjs && node test/modes.mjs && node test/controllers.mjs && node test/touch.mjs && node test/relief.mjs"
+    "test:e2e": "node test/e2e.mjs && node test/admin.mjs && node test/accounts.mjs && node test/modes.mjs && node test/setup.mjs && node test/controllers.mjs && node test/touch.mjs && node test/relief.mjs"
   },
   "dependencies": {
     "@fontsource/saira-condensed": "^6.0.1",

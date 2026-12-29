@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Setup } from '../../shared/setup.ts';
 import { encodeState, RALLY_GAP, SEND_HZ, type CarState, type Format } from '../../shared/protocol.ts';
 import type { CarModel } from '../ac/car.ts';
 import type { Surface } from '../ac/collider.ts';
@@ -25,7 +26,7 @@ import { LapTracker } from './tracker.ts';
 import { CarView } from './view.ts';
 
 /** `place` is the position on the grid, counting from 0. */
-export interface Driver { slot: number; place: number; name: string; model: CarModel; me: boolean }
+export interface Driver { slot: number; place: number; name: string; model: CarModel; me: boolean; setup?: Setup }
 export interface OnlineLink {
   now(): number;
   sendState(b: ArrayBuffer): void;
@@ -119,7 +120,7 @@ export class RaceSession {
     const delayOf = (d: Driver) => (this.rally ? grid.indexOf(d) * RALLY_GAP : 0);
     this.delay = delayOf(this.me);
     const spawn = spawnOf(this.me);
-    this.car = new CarPhysics(this.me.model.shape, this.me.model.specs, track.collider);
+    this.car = new CarPhysics(this.me.model.shape, this.me.model.specs, track.collider, this.me.setup);
     this.car.place(spawn.position, spawn.heading);
     this.view = new CarView(this.me.model);
     if (this.qualifying) this.tracker = new LapTracker(track, spawn, format!.qualifying, 0, true);

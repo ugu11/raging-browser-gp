@@ -42,6 +42,14 @@ export interface CarSpecs {
   coast?: number;
   /** Seconds a change up takes. */
   shift?: number;
+  /** How far the differential locks under power, 0 open to 1. */
+  diff?: number;
+  /** How far the front wheels turn, degrees. */
+  lock?: number;
+  /** Front camber, degrees, below zero leaning in. */
+  camber?: number;
+  /** Rear toe, degrees, above zero pointing in. */
+  toe?: number;
   /** Turbo pressure, bar. */
   turbo?: number;
   class?: CarClass;

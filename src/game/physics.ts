@@ -3,8 +3,10 @@ import type { CarShape } from '../ac/car.ts';
 import { handlingOf } from '../ac/class.ts';
 import type { Collider, GroundHit, Surface } from '../ac/collider.ts';
 import type { CarSpecs } from '../ac/pack.ts';
+import type { Setup } from '../../shared/setup.ts';
 import { STILL, type Air } from './air.ts';
 import { hitWalls } from './collision.ts';
+import { chassisOf, slideOf } from './slide.ts';
 
 export { collideCars } from './collision.ts';
 
@@ -35,6 +37,8 @@ const LOOSE_LOCKED = 0.5;
 const SPIN = { front: 0.24, all: 0.14, keys: 0.2, pedal: 0.3, caught: 0.1 };
 /** How much of the countersteering a driver on keys gets is left with a racing wheel, where it would fight their hands. */
 const WHEEL_HELP = 0.25;
+/** Of a spinning tyre's grip, the most that pushes a car on in a slide, for one that slides as well as any. */
+const BURN = 0.8;
 /** Front axle's part of the drive with all-wheel drive, and how firmly the differentials keep to it instead of following the grip. */
 const FRONT_DRIVE = 0.4, FIRM = 0.5;
 const caps = [0, 0, 0, 0];
@@ -163,16 +167,31 @@ export class CarPhysics {
   private pulled = 0;
   /** 0..1, how much the driver is holding a slide on purpose: loose road, throttle and steering together. */
   private held = 0;
+  /** 0..1, how well this car keeps a slide going on the throttle. 0 for all that drive as they always did. */
+  readonly slide: number;
+  /** How fast the car gains speed whichever way it points, m/s², smoothed. */
+  private gain = 0;
+  /** Radians the front wheels turn beyond what every car has. */
+  private far = 0;
   /** The next step takes the ground as it finds it instead of easing over to it. */
   private fresh = true;
 
-  constructor(shape: CarShape, specs: CarSpecs, collider: Collider) {
+  constructor(shape: CarShape, specs: CarSpecs, collider: Collider, setup?: Setup | null) {
+    const chassis = setup ? chassisOf(specs, setup) : null;
+    if (setup?.power) specs = { ...specs, power: specs.power * setup.power };
     this.shape = shape; this.specs = specs; this.collider = collider;
     const { gears: n, topSpeed, maxRpm } = specs, { grip, downforce, race, peak, yaw, cg, brakes, brakeFront, coast, shift, lag } = handlingOf(specs, shape.wheelbase);
     this.mu = grip; this.downforce = downforce; this.race = race; this.peak = peak; this.inertia = yaw;
     this.brakes = brakes; this.brakeFront = brakeFront; this.coast = coast; this.shift = shift; this.lag = lag;
     // Weaker rear tyres than the front ones would spin a car on keys, so a mod can only ask for stronger ones.
     this.rear = REAR_BIAS * clamp(specs.rearGrip ?? 1, 1, 1.06);
+    this.slide = setup && chassis ? slideOf({ ...specs, power: specs.power / chassis.power }, grip, chassis) : 0;
+    if (chassis) {
+      // Loose rear tyres are for cars that can hold the slide they start.
+      this.rear *= THREE.MathUtils.lerp(1, clamp(specs.rearGrip ?? 1, 0.9, 1), this.slide) * chassis.rear;
+      if (setup?.toe !== undefined) this.rear *= 1 + 0.06 * (chassis.toe - 0.1);
+      this.far = this.slide * clamp((chassis.lock * Math.PI) / 180 - 0.65, 0, 0.4);
+    }
     this.track = clamp(Math.abs(shape.contacts[0]!.x - shape.contacts[1]!.x), 1.1, 2.2);
     const front = specs.frontWeight ?? (specs.drive === 'FWD' ? 0.6 : specs.drive === 'AWD' ? 0.54 : 0.48);
     this.cg = { front, height: specs.cgHeight ?? cg ?? clamp(shape.height * 0.4, 0.35, 0.7), z: shape.wheelbase * (front - 0.5) };
@@ -198,7 +217,7 @@ export class CarPhysics {
     this.position.copy(position);
     this.rotation.setFromAxisAngle(t1.set(0, 1, 0), heading);
     this.velocity.set(0, 0, 0);
-    this.yawRate = this.steer = this.steerAngle = this.sliding = this.pulled = this.held = 0;
+    this.yawRate = this.steer = this.steerAngle = this.sliding = this.pulled = this.held = this.gain = 0;
     this.fresh = true;
     this.squeezed.fill(0);
     this.gear = 1;
@@ -339,15 +358,17 @@ export class CarPhysics {
     // With a wheel the driver catches the slide by hand, so steering against it holds it too, up to about where the car is going.
     if (onWheel && Math.abs(drift) > 0.1) into = Math.max(into, THREE.MathUtils.smoothstep(Math.abs(drift), 0.1, 0.2) * (1 - THREE.MathUtils.smoothstep(this.steerAngle * Math.sign(drift) - Math.abs(drift), 0, 0.12)));
     // Driven front wheels pull the car straight, so there it takes the handbrake and does not last.
-    const asks = rough * power * clamp(into * 1.5, 0, 1) * (specs.drive === 'FWD' ? 0.4 : 1);
-    this.held += (asks - this.held) * Math.min(1, (asks > this.held ? 8 : power ? 1.2 : 10) * dt);
+    // On tarmac only a car made for it holds one, and only once it is well out: a quick corner is no slide.
+    const out = this.slide * THREE.MathUtils.smoothstep(slid, 1.1 - 0.4 * this.slide, 1.8 - 0.4 * this.slide);
+    const asks = Math.max(rough, out && Math.min(1, out * 1.6)) * power * clamp(into * 1.5, 0, 1) * (specs.drive === 'FWD' ? 0.4 : 1);
+    this.held += (asks - this.held) * Math.min(1, (asks > this.held ? 8 : !power ? 10 : THREE.MathUtils.lerp(1.2, 4, this.slide * (1 - rough))) * dt);
     // Past 25 degrees the help comes back bit by bit, which is what keeps a held slide from becoming a spin.
-    const free = this.held * (1 - THREE.MathUtils.smoothstep(Math.abs(drift), 0.42, 0.7));
+    const free = this.held * (1 - THREE.MathUtils.smoothstep(Math.abs(drift), 0.42 + 0.6 * this.far, 0.7 + 0.6 * this.far));
     // Once a handbrake turn has the car going backwards, held lock would stop it short of facing the other way: unwind it.
     const unwind = 1 - this.pulled * THREE.MathUtils.smoothstep(-vl, 0, 3) * clamp(this.yawRate * this.steer * 3, 0, 1);
     // What the help no longer does a wheel has the lock for: enough to point the tyres where the car is going, and a bit.
     const reach = onWheel ? clamp(Math.sign(drift) * this.steer, 0, 1) * Math.min(0.42, Math.abs(drift)) * Math.sign(drift) : 0;
-    this.steerAngle = clamp(this.steer * lock * unwind + reach + (onWheel ? WHEEL_HELP : 1) * clamp(drift * (0.6 + 0.6 * this.pulled + 0.35 * rough * (1 - this.held)), -0.42, 0.42) * help, -0.65, 0.65);
+    this.steerAngle = clamp(this.steer * lock * unwind + reach + (onWheel ? WHEEL_HELP : 1) * clamp(drift * (0.6 + 0.6 * this.pulled + 0.35 * rough * (1 - this.held)) * (1 - 0.4 * this.slide * this.held * (1 - rough)), -0.42 - this.far, 0.42 + this.far) * help, -0.65 - this.far, 0.65 + this.far);
 
     // One pedal logic for both keys: brake becomes reverse once stopped.
     let throttle = clamp(input.throttle, 0, 1), brake = clamp(input.brake, 0, 1), reverse = 0;
@@ -389,6 +410,9 @@ export class CarPhysics {
     const loosens = THREE.MathUtils.smoothstep(throttle, 0.3, 1), tail = specs.drive === 'RWD' ? SPIN[input.device ? 'pedal' : 'keys'] - SPIN.caught * THREE.MathUtils.smoothstep(slid, 0.6, 1.6) : SPIN.all;
     // Differentials lock up on loose ground, and the handbrake leaves the front wheels to do all the work.
     const firm = specs.drive === 'AWD' ? FIRM * (1 - rough) * rolls : 0;
+    // Rear tyres that spin in a slide push the car on more than they hold it back sideways, or no slide would keep its speed.
+    // Less so while the car gains speed, so that a slide keeps its pace instead of becoming a way to accelerate.
+    const burn = BURN * out * throttle * rolls * (1 - 0.6 * THREE.MathUtils.smoothstep(this.gain, 0, 2));
     let push = 0, side = 0, turn = 0, stopping = 0, spin = 0;
     for (let i = 0; i < 4; i++) {
       const cap = caps[i]!, steered = i < 2;
@@ -415,7 +439,7 @@ export class CarPhysics {
 
       // A tyre has one budget for turning, driving and braking. Turning is served first (what traction
       // control and ABS do for a driver with only on/off keys), but flooring it still loosens the car.
-      const spare = Math.sqrt(1 - (0.93 * Math.min(1, Math.abs(wanted))) ** 2);
+      const spare = Math.max(Math.sqrt(1 - (0.93 * Math.min(1, Math.abs(wanted))) ** 2), steered ? 0 : burn);
       const split = THREE.MathUtils.lerp(cap / drivenLoad, (axle * cap) / (steered ? frontCap : rearCap), firm);
       const demand = this.driven[i]! ? engine * split : 0;
       const fx = clamp(demand, -cap * spare, cap * spare);
@@ -457,7 +481,7 @@ export class CarPhysics {
       const turning = (free * (side * Math.cos(drift) - push * Math.sin(drift))) / Math.max(speed, 5), extra = yaw - turning;
       const worse = extra * drift < 0;
       // Tyres alone let a car without wings weave for seconds after a turn at high speed, hence the first part.
-      const calm = help * (1 + 0.8 * THREE.MathUtils.smoothstep(speed, 25, 55)) + (!worse ? 0 : brake ? 11 : 6 + 4 * rough * (1 - this.held)) * help * clamp((slid - 0.72) / 1.8, 0, 1);
+      const calm = help * (1 + 0.8 * THREE.MathUtils.smoothstep(speed, 25, 55)) + (!worse ? 0 : brake ? 11 + 10 * this.slide : 6 + 4 * rough * (1 - this.held)) * help * clamp((slid - 0.72) / 1.8, 0, 1);
       yaw -= extra * calm * hold * dt;
       const rollYaw = (vl * Math.tan(this.steerAngle)) / shape.wheelbase, settle = 1 - Math.exp(-14 * dt);
       const rolling = vs + (-rollYaw * this.cg.z - vs) * settle;
@@ -484,6 +508,7 @@ export class CarPhysics {
     spring('long', clamp((vl - vl0) / dt + way * air, -45, 45));
     spring('lat', clamp(ay, -45, 45));
 
+    this.gain += ((Math.hypot(vl, vs) - speed) / dt - this.gain) * Math.min(1, 6 * dt);
     this.velocity.addScaledVector(F, vl - this.velocity.dot(F));
     this.velocity.addScaledVector(L, vs - this.velocity.dot(L));
     this.yawRate = clamp(this.yawRate, -4, 4);

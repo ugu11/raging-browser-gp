@@ -144,6 +144,13 @@ describe('mod import', () => {
     });
     expect(good).toMatchObject({ brakeFront: 0.64, driveFront: 0.35, shift: 0.12, turbo: 1.1 });
     expect(good.coast).toBeCloseTo((70 * 7000 * Math.PI) / 30 / 1200 / 60);
+    const drifter = await specs({
+      car: '[BASIC]\nTOTALMASS=1200\n[CONTROLS]\nSTEER_LOCK=810\nSTEER_RATIO=-15', drivetrain: '[TRACTION]\nTYPE=RWD\n[DIFFERENTIAL]\nPOWER=0.95\nCOAST=0.9',
+      suspensions: '[FRONT]\nSTATIC_CAMBER=-5.5\n[REAR]\nSTATIC_CAMBER=-1\nTOE_OUT=-0.0008',
+    });
+    expect(drifter).toMatchObject({ diff: 0.95, lock: 54, camber: -5.5 });
+    expect(drifter.toe).toBeCloseTo(0.31);
+    for (const k of ['diff', 'lock', 'camber', 'toe'] as const) expect(k in good, k).toBe(false);
     const odd = await specs({ brakes: '[DATA]\nFRONT_SHARE=640', drivetrain: '[TRACTION]\nTYPE=RWD\n[AWD]\nFRONT_SHARE=35\n[GEARBOX]\nCHANGE_UP_TIME=0', engine: '[COAST_REF]\nTORQUE=-900\n[TURBO_0]\nMAX_BOOST=x' });
     for (const k of ['brakeFront', 'driveFront', 'shift', 'coast', 'turbo'] as const) expect(k in odd, k).toBe(false);
   });

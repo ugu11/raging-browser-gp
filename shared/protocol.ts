@@ -1,3 +1,5 @@
+import type { Setup } from './setup.ts';
+
 /** Messages between browser and server. Control traffic is JSON; car state is binary and relayed as-is. */
 export const MAX_PLAYERS = 12;
 export const CODE_LENGTH = 6;
@@ -30,7 +32,8 @@ export function outlookOf(v: unknown): Outlook {
   return { time: TIMES.includes(time!) ? time! : 'day', weather: WEATHERS.includes(weather!) ? weather! : 'clear' };
 }
 
-export interface CarChoice { key: string; name: string; skin?: string }
+/** With `setup` the car drives with the new sliding physics; without it as it always did. */
+export interface CarChoice { key: string; name: string; skin?: string; setup?: Setup }
 export interface TrackChoice { key: string; layout: string; name: string }
 export interface Settings extends Format, Outlook { track: TrackChoice; collisions: boolean; limits: boolean }
 export interface Player {

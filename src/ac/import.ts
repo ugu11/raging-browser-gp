@@ -175,6 +175,12 @@ async function carSpecs(id: string, files: Files, ui: Record<string, any>): Prom
     brakeFront: share(num(brakes.DATA?.FRONT_SHARE)), driveFront: drive === 'AWD' ? share(num(drivetrain.AWD?.FRONT_SHARE)) : undefined,
     // Newton metres at the crankshaft, at the revs the mod names.
     coast: sane(((num(engine.COAST_REF?.TORQUE) ?? 0) * rolling) / mass / top, 0.1, 6), shift: sane((num(drivetrain.GEARBOX?.CHANGE_UP_TIME) ?? 0) / 1000, 0.01, 1),
+    diff: drivetrain.DIFFERENTIAL ? sane(num(drivetrain.DIFFERENTIAL.POWER), 0, 1) : undefined,
+    // Turns of the steering wheel over the ratio of the rack.
+    lock: sane((num(car.CONTROLS?.STEER_LOCK) ?? 0) / Math.abs(num(car.CONTROLS?.STEER_RATIO) || 1), 10, 75),
+    camber: sane(num(suspension.FRONT?.STATIC_CAMBER), -12, 3),
+    // Written as metres the tie rod is moved out; its arm is some 15 cm long.
+    toe: sane(((num(suspension.REAR?.TOE_OUT) ?? NaN) / -0.15) * (180 / Math.PI), -2, 2),
     turbo: sane(Object.entries(engine).reduce((sum, [k, t]) => sum + (/^TURBO_\d+$/.test(k) ? Math.min(num(t.MAX_BOOST) ?? 0, num(t.WASTEGATE) || 9) : 0), 0), 0.1, 5),
   };
   for (const [k, v] of Object.entries(more)) if (v !== undefined) specs[k as keyof typeof more] = v;

@@ -50,6 +50,16 @@ try {
 
   await p.locator('[data-tap=menu]').tap();
   await p.getByLabel('On-screen layout').selectOption('right');
+  const grass = p.getByRole('switch', { name: '3D grass' });
+  assert.ok(await grass.isDisabled(), 'no 3D grass on Low');
+  assert.equal(await p.evaluate(() => app.session.grass), null);
+  // Kept, along with every other setting. Nothing grows until the next race, which loads the track for Medium.
+  await p.getByLabel('Graphics').selectOption('medium');
+  assert.equal(await grass.getAttribute('aria-checked'), 'true');
+  await grass.tap();
+  assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('rbgp')).grass), false);
+  await grass.tap();
+  await p.getByLabel('Graphics').selectOption('low');
   await p.screenshot({ path: `${out}/touch-settings.png` });
   await button('Keep driving').tap();
   assert.ok((await at('.stick'))[0] > 600 && (await at('[data-pedal=throttle]'))[0] < 200, 'sides swapped');

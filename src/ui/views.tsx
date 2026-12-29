@@ -234,6 +234,8 @@ function Settings({ app }: P) {
     <div class="options"><span>Racing line</span><button class="switch" role="switch" aria-label="Racing line" aria-checked={app.saved.racingLine} onClick={() => app.setRacingLine(!app.saved.racingLine)}>{app.saved.racingLine ? 'On' : 'Off'}</button></div>
     <p class="hint">Shows the way round on the road, red where you should brake. Press L while driving to switch it.</p>
     <label class="field">Graphics<select value={app.saved.quality} onChange={(e) => app.setQuality(e.currentTarget.value as Quality)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    <div class="options"><span>3D grass</span><button class="switch" role="switch" aria-label="3D grass" aria-checked={app.saved.grass && app.saved.quality !== 'low'} disabled={app.saved.quality === 'low'} onClick={() => app.setGrass(!app.saved.grass)}>{app.saved.grass && app.saved.quality !== 'low' ? 'On' : 'Off'}</button></div>
+    <p class="hint">Blades of grass beside the road. {app.saved.quality === 'low' ? 'Needs Medium or High graphics.' : 'Medium shows fewer of them.'}</p>
     <label class="field">Volume<input type="range" min={0} max={1} step={0.05} value={app.saved.volume} onInput={(e) => app.setVolume(Number(e.currentTarget.value))} /></label>
     <p class="hint">Resolution adjusts by itself to keep the frame rate up.</p>
   </div>;

@@ -8,6 +8,7 @@ import { CAMERAS, CameraRig } from './camera.ts';
 import { gapText, gapTo, Pace, stageGapText } from './gaps.ts';
 import { clock, Hud, type Standing } from './hud.ts';
 import type { Wheel } from './devices.ts';
+import { Grass, GRASS, lawnOf } from './grass.ts';
 import { Input } from './input.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
 import { RacingLine } from './racing-line.ts';
@@ -70,6 +71,7 @@ export class RaceSession {
   private pace = new Pace();
   private air: Air = { tow: 0, dirty: 0, push: 0 };
   private guide: RacingLine | null = null;
+  private grass: Grass | null = null;
   /** The driver switched the racing line on or off with a key. */
   onLine: ((on: boolean) => void) | null = null;
   /** The fastest valid lap so far, in seconds. Not called where track limits are off, because any lap would count. */
@@ -138,6 +140,17 @@ export class RaceSession {
     const { spline, collider } = this.track;
     if (on && !this.guide && spline) this.stage.scene.add((this.guide = new RacingLine(spline, collider, this.car.ability)).mesh);
     if (this.guide) this.guide.mesh.visible = on;
+  }
+  /** Blades of grass, as many as the graphics setting allows. */
+  setGrass(on: boolean) {
+    this.grass?.dispose();
+    this.grass = null;
+    const { stage, track } = this, limits = on ? GRASS[stage.quality] : null, lawn = limits && lawnOf(track);
+    if (limits && lawn && !lawn.empty) {
+      Grass.ready(lawn, stage.renderer);
+      stage.scene.add((this.grass = new Grass(lawn, track, limits)).group);
+    }
+    stage.grass = this.grass;
   }
   private toggleLine() {
     if (!this.track.spline) return this.hud.note('This track has no racing line', 2);
@@ -230,6 +243,7 @@ export class RaceSession {
     const speed = car.forwardSpeed;
     this.view.update(this.pos, this.rot, car.steerAngle, speed, car.accel, car.gaps, dt);
     this.rig.update(this.stage.camera, { position: this.pos, rotation: this.rot, velocity: car.velocity }, car.shape, this.view.instance.eye, track.collider, this.input.lookBack, dt);
+    this.grass?.update(this.stage.camera.position, this.pos, this.rot, dt, this.stage.calm.matches);
     this.effects(speed);
 
     this.sendTimer += dt;
@@ -301,6 +315,7 @@ export class RaceSession {
     this.view.dispose();
     this.skids.dispose();
     this.guide?.dispose();
+    this.setGrass(false);
     for (const r of this.remotes.values()) r.view.dispose();
     this.track.group.removeFromParent();
     this.hud.el.remove();

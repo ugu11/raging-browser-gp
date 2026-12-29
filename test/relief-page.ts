@@ -5,6 +5,10 @@ import { writeKn5 } from '../src/ac/kn5-writer.ts';
 import { buildMaterial, gpuSupport, TextureBank } from '../src/ac/materials.ts';
 import { Pack } from '../src/ac/pack.ts';
 import { loadTrack } from '../src/ac/track.ts';
+import { Turf } from '../src/ac/turf.ts';
+import { Grass, GRASS, Lawn } from '../src/game/grass.ts';
+import { layRubber } from '../src/game/rubber.ts';
+import { writeAiLine } from '../src/ac/ailine.ts';
 import { dds, relief } from './helpers.ts';
 
 /**
@@ -79,4 +83,33 @@ async function paint(maps: number, max: number) {
   gl.readPixels(32, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
   return px[0]!;
 }
-Object.assign(window, { look, paint, gpu });
+/** A road through grass, seen from above, with and without blades. Resolves to the share of the picture the blades change, the green of the grass, and the grey on the racing line and beside it. */
+async function ground(shading: 1 | 2) {
+  const flat = (name: string, material: number, x: number, y: number) => ({ name, material, positions: [x, y, -60, -x, y, -60, -x, y, 60, x, y, 60], normals: [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], uvs: [0, 0, 1, 0, 1, 9, 0, 9], indices: [0, 1, 2, 0, 2, 3] });
+  const kn5 = writeKn5([{ name: 'g.dds', data: dds(8, () => [80, 120, 50, 255]) }, { name: 'r.dds', data: dds(8, () => [110, 110, 110, 255]) }],
+    [['grass', 'g.dds'], ['asphalt', 'r.dds']].map(([name, txDiffuse]) => ({ name: name!, shader: 'ksPerPixel', blend: 0, alphaTested: false, props: { ksAmbient: 0.45, ksDiffuse: 0.45 }, samplers: { txDiffuse: txDiffuse! } })), { name: 'r', children: [flat('1GRASS', 0, 40, 0), flat('1ROAD', 1, 6, 0.05)] });
+  const line = Array.from({ length: 60 }, (_, i) => ({ x: 0, y: 0.05, z: i * 2 - 60 })), track = await loadTrack(Pack.build({ kind: 'track', id: 't', name: 't' }, [{ path: 't.kn5', data: kn5 }, { path: 'ai/fast_lane.ai', data: writeAiLine(line, 6) }]), '', gpu, { maxSize: 128, anisotropy: 1, shading }, () => {});
+  layRubber(track);
+  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(0xffffff, 3), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100), lawn = new Lawn(track), blades = new Grass(lawn, track, GRASS.medium!), px = new Uint8Array(64 * 64 * 4);
+  sun.position.set(0.2, 1, 0.1);
+  scene.add(track.group, sun, blades.group);
+  /** What is right below, or `low`, just ahead. */
+  const see = (x: number, low = false) => {
+    camera.position.set(x, low ? 0.4 : 2, 5); camera.lookAt(x, 0, low ? 5.6 : 5.01);
+    renderer.render(scene, camera);
+    gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const g = Array.from({ length: 4096 }, (_, i) => px[i * 4 + 1]!), mean = g.reduce((a, b) => a + b) / 4096;
+    return { mean, g, red: Array.from({ length: 4096 }, (_, i) => px[i * 4]!).reduce((a, b) => a + b) / 4096 };
+  };
+  const bare = see(12), eye = new THREE.Vector3(12, 2, 5), far = new THREE.Vector3(0, 0, 90);
+  for (let i = 0; i < 200; i++) blades.update(eye, far, new THREE.Quaternion(), 1 / 60, false);
+  const grown = see(12), on = see(0).mean, beside = see(3.4).mean, close = see(12, true);
+  blades.group.visible = false;
+  const mown = see(12, true), change = close.g.filter((v, i) => Math.abs(v - mown.g[i]!) > 4).length / 4096;
+  // A picture the CPU cannot read is read by way of the GPU.
+  const map = await new TextureBank(async () => dds(8, () => [80, 120, 50, 255]), gpu, { maxSize: 8, anisotropy: 1 }).get('g.dds'), turf = new Turf(null, map, 1);
+  Grass.ready({ turfs: [turf] } as Lawn, renderer);
+  const read = turf.at(0.5, 0.5, new THREE.Color()).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+  return { change, bare: bare.mean, grown: grown.mean, red: grown.red, on, beside, read: [read.r, read.g, read.b].map((v) => v * 255) };
+}
+Object.assign(window, { look, paint, ground, gpu });

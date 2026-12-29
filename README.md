@@ -191,10 +191,12 @@ Only the engine itself is taken from the bank; tyres, wind and hits are always s
 | Setting | |
 | --- | --- |
 | Low | Plain lighting, for weak graphics chips |
-| Medium | Sun shadows, clouds, sky reflections, asphalt that catches the sun, relief from the mod's normal maps on roads, kerbs, walls and buildings |
-| High | Adds normal maps everywhere, cars included, shine on whatever the mod marks as metal, glass or gloss, lacquered paint, road texture relief, sharper and longer shadows, soft shade where things meet, glow, and blurred edges at speed |
+| Medium | Sun shadows, clouds, sky reflections, asphalt that catches the sun, blades of grass near the car, detail and natural variation on grass, gravel and asphalt, a darker band of rubber along the racing line, relief from the mod's normal maps on roads, kerbs, walls and buildings |
+| High | Adds normal maps everywhere, cars included, shine on whatever the mod marks as metal, glass or gloss, lacquered paint, denser grass that reaches further, sharper and longer shadows, soft shade where things meet, glow, and blurred edges at speed |
 
-If the frame rate drops, the game first lowers the resolution and then switches off the soft shade, glow and blur. The blur also stays off when the system asks for reduced motion.
+If the frame rate drops, the game first thins out the grass and removes it, then lowers the resolution and then switches off the soft shade, glow and blur. The blur also stays off when the system asks for reduced motion, and the grass stands still.
+
+**3D grass** can be switched off in Settings; Low never has it. Blades grow on every surface that looks like grass and can be seen, on the collision mesh or not, and take their colour from its texture. A material counts as grass by its name (`grass`, `turf`, `rasen` and so on), or, with vague names such as `terrain` and for whatever the collision mesh calls grass, when its texture is green or straw-coloured. The band of rubber needs an AI line, and is fainter where the road texture already has one.
 
 ## Settings
 

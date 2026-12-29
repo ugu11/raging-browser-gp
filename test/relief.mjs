@@ -35,6 +35,13 @@ try {
     const [on, off] = [await page.evaluate((m) => window.paint(255, m), max), await page.evaluate((m) => window.paint(0, m), max)];
     assert(on > off * 1.3, `txMaps takes the shine away: ${on} ${off}`);
   }
+  for (const shading of [1, 2]) {
+    const r = await page.evaluate((s) => window.ground(s), shading), what = JSON.stringify(r);
+    assert(r.change > 0.03, `blades show ${what}`);
+    assert(Math.abs(r.grown - r.bare) < r.bare * 0.25 && r.grown > r.red, `and are as green as the ground ${what}`);
+    assert(r.on < r.beside * 0.97, `rubber darkens the racing line ${what}`);
+    [80, 120, 50].forEach((v, k) => assert(Math.abs(r.read[k] - v) < 8, `texture read back ${what}`));
+  }
   assert.deepEqual(errors, []);
   console.log(`relief ok (${JSON.stringify(await page.evaluate(() => window.gpu))})`);
 } finally { await browser.close(); }

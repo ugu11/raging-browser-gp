@@ -17,10 +17,10 @@ import { NetClient } from '../net/client.ts';
 import { ContentSync } from '../net/content.ts';
 import { Showroom } from './showroom.ts';
 
-interface Saved { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; wheel: Wheel | null; wheelRange: number; touch: TouchMode; joystick: 'left' | 'right' }
+interface Saved { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; grass: boolean; wheel: Wheel | null; wheelRange: number; touch: TouchMode; joystick: 'left' | 'right' }
 const DEFAULTS: Saved = {
   name: '', car: { key: BUILTIN_CAR, name: 'Starter GT', skin: 'Signal' }, track: { key: BUILTIN_TRACK, layout: '', name: 'Starter Raceway' },
-  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1, racingLine: true, wheel: null, wheelRange: 0.4, touch: 'auto', joystick: 'left',
+  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1, racingLine: true, grass: true, wheel: null, wheelRange: 0.4, touch: 'auto', joystick: 'left',
 };
 const STORE = 'rbgp';
 const load = (): Saved => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) ?? '{}') }; } catch { return DEFAULTS; } };
@@ -148,9 +148,11 @@ export class App {
   setWheel(w: Wheel | null) { this.saved.wheel = w; this.session?.setWheel(w, this.saved.wheelRange); this.save(); this.changed(); }
   setWheelRange(v: number) { this.saved.wheelRange = v; this.session?.setWheel(this.saved.wheel, v); this.save(); this.changed(); }
   setRacingLine(on: boolean) { this.saved.racingLine = on; this.session?.setRacingLine(on); this.save(); this.changed(); }
+  setGrass(on: boolean) { this.saved.grass = on; this.session?.setGrass(on); this.save(); this.changed(); }
   setQuality(q: Quality) {
     this.saved.quality = q;
     this.stage.setQuality(q);
+    this.session?.setGrass(this.saved.grass);
     this.save();
     this.changed();
     if (this.session) this.say('Texture detail changes from the next race');
@@ -285,6 +287,7 @@ export class App {
       this.session.setWheel(this.saved.wheel, this.saved.wheelRange);
       this.session.setTouch(this.saved.touch, this.saved.joystick);
       this.session.setRacingLine(this.saved.racingLine);
+      this.session.setGrass(this.saved.grass);
       this.session.onLine = (on) => { this.saved.racingLine = on; this.save(); this.changed(); };
       const mine = drivers.find((d) => d.me)!;
       this.session.onBest = (lap) => void this.saveLap(choice, mine.car.name, lap);

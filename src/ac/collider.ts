@@ -45,6 +45,10 @@ export class Collider {
     out.surface = this.surfaces[this.surfaceOf[hit.faceIndex!]!]!;
     return true;
   }
+  /** Calls back with every triangle that may touch a box, and what it is. */
+  within(box: THREE.Box3, visit: (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, surface: Surface) => void) {
+    this.bvh.shapecast({ intersectsBounds: (b) => box.intersectsBox(b), intersectsTriangle: (t, i) => { visit(t.a, t.b, t.c, this.surfaces[this.surfaceOf[i]!]!); return false; } });
+  }
   /** Calls back with every near-vertical triangle that may touch a box. */
   walls(box: THREE.Box3, visit: (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => void) {
     this.upright?.shapecast({ intersectsBounds: (b) => box.intersectsBox(b), intersectsTriangle: (t) => { visit(t.a, t.b, t.c); return false; } });

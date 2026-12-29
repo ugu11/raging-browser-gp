@@ -18,9 +18,21 @@ export const MAX_QUALIFYING = 10;
 /** `qualifying` is a number of laps, 0 for none. Rally stages have none. */
 export interface Format { mode: Mode; laps: number; minutes: number; qualifying: number }
 
+export type Time = 'day' | 'sunset';
+export const TIMES: readonly Time[] = ['day', 'sunset'];
+export type Weather = 'clear' | 'overcast' | 'rain';
+export const WEATHERS: readonly Weather[] = ['clear', 'overcast', 'rain'];
+/** What it looks like outside. It changes nothing about how cars drive. */
+export interface Outlook { time: Time; weather: Weather }
+/** Whatever is missing or unknown, as from an older browser or server, is a clear day. */
+export function outlookOf(v: unknown): Outlook {
+  const { time, weather } = (v ?? {}) as Partial<Outlook>;
+  return { time: TIMES.includes(time!) ? time! : 'day', weather: WEATHERS.includes(weather!) ? weather! : 'clear' };
+}
+
 export interface CarChoice { key: string; name: string; skin?: string }
 export interface TrackChoice { key: string; layout: string; name: string }
-export interface Settings extends Format { track: TrackChoice; collisions: boolean; limits: boolean }
+export interface Settings extends Format, Outlook { track: TrackChoice; collisions: boolean; limits: boolean }
 export interface Player {
   id: string;
   slot: number;

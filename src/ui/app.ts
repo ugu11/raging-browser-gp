@@ -6,7 +6,7 @@ import { Skylight } from '../ac/skylight.ts';
 import { breathe, loadTrack, type Track } from '../ac/track.ts';
 import { BUILTIN_CAR, BUILTIN_TRACK } from '../builtin.ts';
 import { nameOf, type Wheel } from '../game/devices.ts';
-import { layRubber } from '../game/rubber.ts';
+import { layRubber, layWater } from '../game/rubber.ts';
 import { RaceSession, type Driver } from '../game/session.ts';
 import { clock } from '../game/hud.ts';
 import type { TouchMode } from '../game/touch.ts';
@@ -261,6 +261,7 @@ export class App {
       if (!pack) throw new Error('The track is not on this computer');
       this.track = { id, value: await loadTrack(pack, choice.layout, this.stage.gpu, this.stage.limits, (t, f) => step(t, f * 0.8)) };
       layRubber(this.track.value);
+      layWater(this.track.value);
       // Whatever does not fit in this time follows while driving, nearest first.
       const shade = this.stage.limits.shading ? (this.track.value.shade = new Skylight(this.track.value)) : null, end = performance.now() + 1200;
       while (shade && performance.now() < end && shade.work(12)) { step('Shading', 0.8 + 0.05 * (shade.done / shade.cells.length)); await breathe(); }

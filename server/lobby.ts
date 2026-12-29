@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { CODE_LENGTH, CODE_RE, MAX_MINUTES, MAX_PLAYERS, MAX_QUALIFYING, MODES, PENALTY_SECONDS, RALLY_GAP, SEND_HZ, STATE_BYTES, type CarChoice, type ClientMessage, type LobbyState, type Player, type Result, type ServerMessage, type Settings } from '../shared/protocol.ts';
+import { CODE_LENGTH, CODE_RE, MAX_MINUTES, MAX_PLAYERS, MAX_QUALIFYING, MODES, PENALTY_SECONDS, RALLY_GAP, SEND_HZ, STATE_BYTES, outlookOf, type CarChoice, type ClientMessage, type LobbyState, type Player, type Result, type ServerMessage, type Settings } from '../shared/protocol.ts';
 
 export interface Socket { send(data: string | Uint8Array): void; close(): void; buffered(): number }
 
@@ -35,7 +35,7 @@ function cleanSettings(s: unknown): Settings | null {
   return {
     track: { key: v.track.key, layout: text(v.track.layout, 120), name: text(v.track.name, 80) || 'Track' },
     mode: MODES.includes(v.mode) ? v.mode : 'laps', laps: laps >= 1 && laps <= 99 ? laps : 3, minutes: minutes >= 1 && minutes <= MAX_MINUTES ? minutes : 20,
-    qualifying: qualifying >= 1 && qualifying <= MAX_QUALIFYING ? qualifying : 0, collisions: v.collisions !== false, limits: v.limits !== false,
+    qualifying: qualifying >= 1 && qualifying <= MAX_QUALIFYING ? qualifying : 0, collisions: v.collisions !== false, limits: v.limits !== false, ...outlookOf(v),
   };
 }
 
@@ -43,7 +43,7 @@ export class Lobby {
   readonly code: string;
   readonly members: Member[] = [];
   phase: LobbyState['phase'] = 'lobby';
-  settings: Settings = { track: { key: 'builtin-track', layout: '', name: 'Starter Raceway' }, mode: 'laps', laps: 3, minutes: 20, qualifying: 0, collisions: true, limits: true };
+  settings: Settings = { track: { key: 'builtin-track', layout: '', name: 'Starter Raceway' }, mode: 'laps', laps: 3, minutes: 20, qualifying: 0, collisions: true, limits: true, time: 'day', weather: 'clear' };
   private password: Buffer | null;
   private hostId = '';
   private startAt: number | null = null;

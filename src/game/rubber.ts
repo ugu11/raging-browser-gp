@@ -74,3 +74,31 @@ export function layRubber({ group, spline, collider }: Pick<Track, 'group' | 'sp
     g.setAttribute('line', new THREE.BufferAttribute(line, 4));
   }
 }
+
+/**
+ * Tells every paved vertex how far it lies below the road around it, in metres, which is where water gathers: dips, and the lower
+ * side of a road that leans. Needs no line. Worked out on squares of four metres, one height for each road that crosses there.
+ */
+export function layWater({ group }: Pick<Track, 'group'>) {
+  const roads = (group.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]).filter((m) => m.material.userData.paved);
+  interface Level { y: number; n: number; low: number }
+  const SIZE = 4, squares = new Map<number, Level[]>(), key = (i: number, j: number) => (i + 32768) * 65536 + j + 32768;
+  const near = (l: Level[] | undefined, y: number) => l?.find((v) => Math.abs(v.y - y) < 3);
+  const at = (pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number) => key(Math.floor(pos.getX(i) / SIZE), Math.floor(pos.getZ(i) / SIZE));
+  for (const { geometry: g } of roads) {
+    const pos = g.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const k = at(pos, i), y = pos.getY(i), l = squares.get(k), v = near(l, y);
+      if (v) v.y += (y - v.y) / ++v.n; else if (l) l.push({ y, n: 1, low: 0 }); else squares.set(k, [{ y, n: 1, low: 0 }]);
+    }
+  }
+  for (const [k, levels] of squares) for (const v of levels) {
+    let sum = 0, n = 0;
+    for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) { const o = near(squares.get(k + a * 65536 + b), v.y); if (o) { sum += o.y; n++; } }
+    v.low = sum / n - v.y;
+  }
+  for (const { geometry: g } of roads) {
+    const pos = g.getAttribute('position');
+    g.setAttribute('low', new THREE.BufferAttribute(Float32Array.from({ length: pos.count }, (_, i) => near(squares.get(at(pos, i)), pos.getY(i))!.low), 1));
+  }
+}

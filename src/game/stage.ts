@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { gpuSupport, type GpuSupport, type TextureLimits } from '../ac/materials.ts';
-import { wind } from '../ac/foliage.ts';
+import { greens, wind } from '../ac/foliage.ts';
+import { wet } from '../ac/wet.ts';
 import { FAR_CASTER } from '../ac/track.ts';
+import type { Outlook } from '../../shared/protocol.ts';
+import { conditionsOf, type Conditions } from './conditions.ts';
 import { PostChain } from './post.ts';
 import { CarView } from './view.ts';
 
@@ -12,16 +15,24 @@ const PRESETS: Record<Quality, Preset> = {
   medium: { pixelRatio: 1.5, shadows: 2048, reach: 65, beyond: 0, texture: 1024, anisotropy: 4, far: 3000, shading: 1 },
   high: { pixelRatio: 2, shadows: 4096, reach: 90, beyond: 340, texture: 2048, anisotropy: 8, far: 5000, shading: 2 },
 };
-const HORIZON = 0xd3d6d2;
-const SUN = new THREE.Vector3(0.62, 0.55, 0.42).normalize();
+/** Where the light that throws shadows comes from. */
+const SUN = new THREE.Vector3();
 /** The shadow map's own axes. */
-const ACROSS = new THREE.Vector3(0, 1, 0).cross(SUN).normalize(), UP = SUN.clone().cross(ACROSS);
-/** Moves a place to a whole number of texels of a shadow map. */
-function snap(at: THREE.Vector3, texel: number) { for (const axis of [ACROSS, UP]) { const d = at.dot(axis); at.addScaledVector(axis, Math.round(d / texel) * texel - d); } }
+const ACROSS = new THREE.Vector3(), UP = new THREE.Vector3();
+/** Moves a place to a whole number of texels of a shadow map, `across` and `up` metres each. */
+function snap(at: THREE.Vector3, across: number, up: number) { for (const [axis, texel] of [[ACROSS, across], [UP, up]] as const) { const d = at.dot(axis); at.addScaledVector(axis, Math.round(d / texel) * texel - d); } }
+/**
+ * How tall a shadow map is for its width. Seen from a low sun the ground is foreshortened, so a square map would mostly hold sky,
+ * and would reach so far along the ground that its ends lie outside the depth it covers.
+ */
+export const squash = (sun: THREE.Vector3) => Math.min(1, 2.2 * sun.y);
 
-const v3 = (v: THREE.Vector3) => `vec3(${v.toArray().map((x) => x.toFixed(4)).join(', ')})`;
 /** Light scattered around the sun. The sky and the haze share it, so distant hills melt into the right colour. */
-const GLOW = `vec3 sunGlow(vec3 dir) { float s = max(dot(dir, ${v3(SUN)}), 0.0); return vec3(1.0, 0.8, 0.52) * (pow(s, 24.0) * 0.4 + pow(s, 4.0) * 0.14); }`;
+const GLOW = `uniform vec3 sunAt, sunGlowing; uniform vec2 sunHalo;
+  vec3 sunGlow(vec3 dir) { float s = max(dot(dir, sunAt), 0.0); return sunGlowing * (pow(s, 24.0) * sunHalo.x + pow(s, 4.0) * sunHalo.y); }`;
+// three.js gives every material its own copy of these, but passes plain number arrays on as they are. So all share these three.
+const air = { sunAt: { value: new Float32Array(3) }, sunGlowing: { value: new Float32Array(3) }, sunHalo: { value: new Float32Array(2) } };
+for (const u of [THREE.UniformsLib.fog, ...Object.values(THREE.ShaderLib).map((l) => l.uniforms)]) if ('fogColor' in u) Object.assign(u, air);
 Object.assign(THREE.ShaderChunk, {
   fog_pars_vertex: THREE.ShaderChunk.fog_pars_vertex.replace('varying float vFogDepth;', 'varying float vFogDepth; varying vec3 vFogDir;'),
   fog_vertex: THREE.ShaderChunk.fog_vertex.replace('vFogDepth = - mvPosition.z;', 'vFogDepth = - mvPosition.z; vFogDir = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;'),
@@ -48,13 +59,18 @@ export class Stage {
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.3, 5000);
   readonly gpu: GpuSupport;
   quality: Quality;
-  private sun = new THREE.DirectionalLight(0xffe2b8, 4.3);
+  private sun = new THREE.DirectionalLight();
   /** Gives no light of its own, only the far shadows of `sun`. Drawn anew when the camera has moved on a good way. */
   private distant = new THREE.DirectionalLight(0x000000, 0);
   /** Light from the open sky, which is what shadows are filled with. */
-  private fill = new THREE.HemisphereLight(0xbcd6f5, 0x6b6450, 1.65);
+  private fill = new THREE.HemisphereLight();
   private ahead = new THREE.Vector3();
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
+  /** The sky as reflections see it, which has clouds whatever the graphics setting. */
+  private dome = new THREE.Scene();
+  private pmrem: THREE.PMREMGenerator;
+  private mirror: THREE.WebGLRenderTarget | null = null;
+  conditions!: Conditions;
   private post: PostChain | null = null;
   private postOn = true;
   /** What the governor may thin out. */
@@ -73,35 +89,36 @@ export class Stage {
     this.quality = quality;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.gpu = gpuSupport(this.renderer.getContext());
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
-      defines: { CLOUDS: 1 },
-      uniforms: { time: { value: 0 }, sun: { value: SUN }, low: { value: new THREE.Color(HORIZON) }, high: { value: new THREE.Color(0x2f6bb5) } },
+      defines: { CLOUDS: 5 },
+      uniforms: { ...air, time: { value: 0 }, low: { value: new THREE.Color() }, high: { value: new THREE.Color() }, flare: { value: new THREE.Vector3() }, disc: { value: 0 }, cover: { value: new THREE.Vector4() }, lit: { value: new THREE.Vector3() }, dark: { value: new THREE.Vector3() } },
       vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * vec4(mat3(modelViewMatrix) * position, 1.0); }',
-      fragmentShader: `varying vec3 d; uniform vec3 sun, low, high; uniform float time;
+      fragmentShader: `varying vec3 d; uniform vec3 low, high, lit, dark, flare; uniform vec4 cover; uniform float time, disc;
       ${GLOW}
       float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
-      float clouds(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.5; } return v; }
-      void main() { vec3 n = normalize(d); float s = max(dot(n, sun), 0.0);
+      float clouds(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < CLOUDS; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.5; } return v; }
+      void main() { vec3 n = normalize(d); float s = max(dot(n, sunAt), 0.0);
         vec3 c = mix(low, high, pow(max(n.y, 0.0), 0.55));
         float clear = 1.0;
         #if CLOUDS
         if (n.y > 0.01) {
-          vec2 q = n.xz / (n.y + 0.12) * 1.1 + time * vec2(0.004, 0.0025);
-          float thick = smoothstep(0.46, 0.78, clouds(q)), lit = clouds(q + sun.xz * 0.22);
+          vec2 q = n.xz / (n.y + 0.12) * 1.1 * cover.w + time * vec2(0.004, 0.0025);
+          float here = clouds(q), thick = smoothstep(cover.x, cover.y, here), sunward = clouds(q + sunAt.xz * 0.22);
           float shown = thick * smoothstep(0.01, 0.2, n.y);
           // Edges towards the sun are bright, the thick undersides grey.
-          vec3 cloud = mix(vec3(1.02, 1.0, 0.97), vec3(0.62, 0.67, 0.74), clamp(thick * lit * 1.5 - 0.15, 0.0, 1.0)) + vec3(1.0, 0.85, 0.6) * pow(s, 6.0) * 0.35;
+          // A closed cover has no edges, so there the thickness itself has to show.
+          float deep = mix(clamp(thick * sunward * 1.5 - 0.15, 0.0, 1.0), smoothstep(0.28, 0.72, here * 0.6 + sunward * 0.4), cover.z);
+          vec3 cloud = mix(lit, dark, deep) + flare * pow(s, 6.0) * 0.35 * (1.0 - cover.z);
           c = mix(c, cloud, shown * 0.85);
           clear = 1.0 - shown * 0.9;
         }
         #endif
-        gl_FragColor = vec4(c + sunGlow(n) + vec3(1.0, 0.85, 0.6) * pow(s, 900.0) * 6.0 * clear, 1.0);
+        gl_FragColor = vec4(c + sunGlow(n) + flare * pow(s, 900.0) * disc * clear, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -109,16 +126,64 @@ export class Stage {
     this.sky.frustumCulled = false;
     this.sky.renderOrder = -10;
     this.scene.add(this.sky, this.fill, this.sun, this.sun.target);
-    this.scene.fog = new THREE.Fog(HORIZON, 300, 3000);
+    this.scene.fog = new THREE.Fog(0, 300, 3000);
 
-    // Reflections come from the same sky, rendered once.
-    const pmrem = new THREE.PMREMGenerator(this.renderer), env = new THREE.Scene();
-    const dome = this.sky.clone();
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 24).rotateX(-Math.PI / 2).translate(0, -1.5, 0), new THREE.MeshBasicMaterial({ color: 0x4c4f4e }));
-    env.add(dome, floor);
-    this.scene.environment = pmrem.fromScene(env, 0.01, 0.1, 100).texture;
-    this.scene.environmentIntensity = 0.6;
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    const { uniforms } = this.sky.material, still = Object.assign(this.sky.material.clone(), { uniforms });
+    this.dome.add(new THREE.Mesh(this.sky.geometry, still), new THREE.Mesh(new THREE.CircleGeometry(60, 24).rotateX(-Math.PI / 2).translate(0, -1.5, 0), new THREE.MeshBasicMaterial()));
+    this.conditions = conditionsOf({ time: 'day', weather: 'clear' });
+    this.light();
     this.setQuality(quality);
+  }
+  /** Changes the light, the sky and the air. Nothing has to be compiled again for it. */
+  setOutlook(o: Outlook) {
+    const c = conditionsOf(o);
+    if (c === this.conditions) return;
+    this.conditions = c;
+    this.light();
+    this.haze();
+    this.aim();
+  }
+  private light() {
+    const c = this.conditions, u = this.sky.material.uniforms, fog = this.scene.fog as THREE.Fog;
+    air.sunAt.value.set(SUN.fromArray(c.sun).normalize().toArray());
+    SUN.fromArray(c.rays).normalize();
+    ACROSS.set(0, 1, 0).cross(SUN).normalize(); UP.copy(SUN).cross(ACROSS);
+    air.sunGlowing.value.set(c.glow); air.sunHalo.value.set(c.halo);
+    this.sun.color.set(c.sunColour); this.sun.intensity = c.sunPower; this.sun.shadow.radius = c.soft;
+    this.fill.color.set(c.above); this.fill.groundColor.set(c.below); this.fill.intensity = c.fill;
+    fog.color.set(c.horizon); u.low!.value.set(c.horizon); u.high!.value.set(c.zenith);
+    u.flare!.value.fromArray(c.flare); u.disc!.value = c.disc; u.cover!.value.fromArray(c.cover); u.lit!.value.fromArray(c.cloudLit); u.dark!.value.fromArray(c.cloudDark);
+    greens.value.fromArray(c.greens); wet.value.x = c.wet;
+    this.renderer.toneMappingExposure = c.exposure;
+    // Reflections come from the same sky, rendered once.
+    ((this.dome.children[1] as THREE.Mesh).material as THREE.MeshBasicMaterial).color.set(c.floor);
+    const was = this.mirror;
+    this.mirror = this.pmrem.fromScene(this.dome, 0.01, 0.1, 100);
+    this.scene.environment = this.mirror.texture;
+    this.scene.environmentIntensity = c.mirror;
+    was?.dispose();
+  }
+  /** How far one can see. */
+  private haze() {
+    const { far } = PRESETS[this.quality], { sight } = this.conditions, fog = this.scene.fog as THREE.Fog;
+    fog.near = Math.min(far * 0.12, sight * 0.03);
+    fog.far = Math.min(far * 0.95, sight);
+    // On Low the sky is a plain gradient, which a grey one is too dull for.
+    const clouds = PRESETS[this.quality].shading ? 5 : this.conditions.cover[2] ? 3 : 0, m = this.sky.material;
+    if (m.defines.CLOUDS !== clouds) { m.defines.CLOUDS = clouds; m.needsUpdate = true; }
+  }
+  /** Fits both shadow maps to where the sun stands. */
+  private aim() {
+    const { reach, beyond } = PRESETS[this.quality], tall = squash(SUN);
+    for (const [light, half, far] of [[this.sun, reach, 520], [this.distant, beyond, 1600]] as const) {
+      const { camera } = light.shadow;
+      Object.assign(camera, { left: -half, right: half, top: half * tall, bottom: -half * tall, near: 10, far });
+      camera.updateProjectionMatrix();
+    }
+    this.distant.target.position.setX(Infinity); // has to be drawn anew
+    // With shadows the light goes where the camera does. Without, a high sun shines straight down, which suits their absence, but a low one cannot.
+    if (!reach) { this.sun.target.position.set(0, 0, 0); this.sun.position.copy(SUN.y > 0.5 ? this.sky.up : SUN); }
   }
   get limits(): TextureLimits {
     const p = PRESETS[this.quality];
@@ -128,10 +193,8 @@ export class Stage {
     this.quality = q;
     const p = PRESETS[q], s = this.sun.shadow;
     this.camera.far = p.far;
-    (this.scene.fog as THREE.Fog).near = p.far * 0.12;
-    (this.scene.fog as THREE.Fog).far = p.far * 0.95;
+    this.haze();
     CarView.blobs = !p.shadows;
-    this.sky.material.defines.CLOUDS = p.shading ? 1 : 0;
     this.post?.dispose();
     this.post = p.shading === 2 && this.renderer.extensions.has('EXT_color_buffer_float') ? new PostChain() : null;
     this.postOn = true;
@@ -142,25 +205,21 @@ export class Stage {
       this.distant.castShadow = true;
       d.mapSize.set(2048, 2048);
       d.camera.layers.set(FAR_CASTER);
-      Object.assign(d.camera, { left: -p.beyond, right: p.beyond, top: p.beyond, bottom: -p.beyond, near: 10, far: 1600 });
-      d.camera.updateProjectionMatrix();
       d.bias = -0.0006; d.normalBias = 0.3; d.radius = 1.3;
       d.autoUpdate = false;
-      this.distant.target.position.set(Infinity, 0, 0);
       this.scene.add(this.distant, this.distant.target);
     }
     if (p.shadows) {
       s.mapSize.set(p.shadows, p.shadows);
       s.map?.dispose();
       s.map = null;
-      Object.assign(s.camera, { left: -p.reach, right: p.reach, top: p.reach, bottom: -p.reach, near: 10, far: 520 });
-      s.camera.updateProjectionMatrix();
       // In metres it is little more than a texel, so that shadows start right where things touch the ground.
       const texel = (p.reach * 2) / p.shadows;
       s.bias = (-1.6 * texel) / 510;
       s.normalBias = 1.6 * texel;
-      s.radius = 1.5;
     }
+    wet.value.z = p.shading === 2 ? 1 : 0;
+    this.aim();
     this.scale = 1;
     this.size.w = 0;
     this.scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
@@ -214,24 +273,25 @@ export class Stage {
     }
     this.camera.updateProjectionMatrix();
     // The shadowed area lies mostly ahead of the camera, and moves in whole texels so that shadow edges do not crawl.
-    const { shadows, reach, beyond } = PRESETS[this.quality];
+    const { shadows, reach, beyond } = PRESETS[this.quality], tall = squash(SUN);
     if (shadows) {
       const at = this.sun.target.position;
       this.camera.getWorldDirection(this.ahead).setY(0);
       at.copy(focus).addScaledVector(this.ahead.normalize(), reach * 0.62);
-      snap(at, (reach * 2) / shadows);
+      snap(at, (reach * 2) / shadows, (reach * 2 * tall) / shadows);
       this.sun.position.copy(at).addScaledVector(SUN, 260);
     }
     if (beyond) {
       const at = this.distant.target.position, x = focus.x + this.ahead.x * beyond * 0.7, z = focus.z + this.ahead.z * beyond * 0.7;
       if (!(Math.hypot(at.x - x, at.z - z) < 60)) {
-        snap(at.set(x, focus.y, z), (beyond * 2) / 2048);
+        snap(at.set(x, focus.y, z), (beyond * 2) / 2048, (beyond * 2 * tall) / 2048);
         this.distant.position.copy(at).addScaledVector(SUN, 800);
         this.distant.shadow.needsUpdate = true;
       }
     }
     this.sky.material.uniforms.time!.value += dt;
-    if (this.calm.matches) wind.value.y = 0; else wind.value.set(wind.value.x + dt, 1);
+    if (this.calm.matches) wind.value.y = 0; else wet.value.y += dt;
+    if (!this.calm.matches) wind.value.set(wind.value.x + dt, this.conditions.wind);
     // Camera speed, ignoring jumps such as a reset to the track.
     const speed = dt > 0 ? this.lastEye.distanceTo(this.camera.position) / dt : 0;
     this.lastEye.copy(this.camera.position);

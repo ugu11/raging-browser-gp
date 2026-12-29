@@ -5,6 +5,7 @@ import { importMods } from '../ac/import.ts';
 import { breathe, loadTrack, type Track } from '../ac/track.ts';
 import { BUILTIN_CAR, BUILTIN_TRACK } from '../builtin.ts';
 import { nameOf, type Wheel } from '../game/devices.ts';
+import { layRubber } from '../game/rubber.ts';
 import { RaceSession, type Driver } from '../game/session.ts';
 import { clock } from '../game/hud.ts';
 import type { TouchMode } from '../game/touch.ts';
@@ -256,6 +257,7 @@ export class App {
       const pack = await this.pack(choice.key, choice.name);
       if (!pack) throw new Error('The track is not on this computer');
       this.track = { id, value: await loadTrack(pack, choice.layout, this.stage.gpu, this.stage.limits, (t, f) => step(t, f * 0.8)) };
+      layRubber(this.track.value);
     }
     step('Loading cars', 0.85);
     const ready: Driver[] = [];

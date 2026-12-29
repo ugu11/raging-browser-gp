@@ -7,9 +7,28 @@ const KERB = /kerb|curb|rumble/i, METAL = /metal|steel|armco|guard_?rail|alumin|
 /** Upright things a driver passes closely. With the road and kerbs they are what relief shows on most. */
 const NEAR = /wall|barrier|armco|guard_?rail|build|brick|concrete|tunnel|bridge|house|pit/i;
 const PLANT = /tree|grass/i;
+const LAWN = /grass|gras\b|gras_|turf|lawn|meadow|rasen|wiese|herbe|hierba|erba|prato/i, LOOSE = /sand|gravel|dirt|mud|soil|earth|kies|ghiaia/i, FINE = /sand/i;
 
 const clamp = (v: number, lo: number, hi: number) => (v > lo ? Math.min(v, hi) : lo); // NaN gives lo
 const nameOf = (m: Kn5Material) => `${m.name} ${m.samplers.txDiffuse ?? ''}`;
+
+export type Ground = 'grass' | 'loose' | 'paved';
+/** Whether a colour (linear, 0..1) can be grass, green or gone dry. Tells grass from the roads and roofs on one big aerial picture. */
+export const growing = (r: number, g: number, b: number) => g > b * 1.25 && g > r * 0.86;
+/**
+ * What kind of ground a material is, if any. Names are all most mods give. The vague ones, and materials whose only sign is that
+ * driving on them counts as grass (`driven`), also have to look the part. `mean` is the average colour, or null if unknown.
+ */
+export function groundOf(name: string, driven: boolean, mean: readonly [number, number, number] | null): 'grass' | 'loose' | null {
+  if (KERB.test(name) || (!GREEN.test(name) && NEAR.test(name))) return null;
+  const green = mean ? growing(...mean) : null;
+  if (LOOSE.test(name)) return LAWN.test(name) && green !== false ? 'grass' : 'loose';
+  if (LAWN.test(name)) return 'grass';
+  if (driven && (green ?? true)) return 'grass';
+  return GREEN.test(name) ? (green ? 'grass' : 'loose') : null;
+}
+/** How coarse loose ground is, 0..1: sand has no stones. */
+export const coarseness = (name: string) => (FINE.test(name) && !/gravel/i.test(name) ? 0.35 : 1);
 
 export interface ReliefLayer { name: string; uv: number; strength: number }
 /** The normal maps worth loading, strongest first. `shading` is that of TextureLimits. */

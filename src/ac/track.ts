@@ -78,6 +78,8 @@ export async function loadTrack(pack: Pack, layout: string, gpu: GpuSupport, lim
   const solid: { mesh: Kn5Mesh; matrix: THREE.Matrix4; surface: number }[] = [];
   const visibleSolid: typeof solid = [];
   const markers = new Map<string, THREE.Matrix4>();
+  /** Materials of what counts as grass when driven on. */
+  const driven = new Set<string>();
   const files: Kn5[] = [];
 
   for (const [fi, model] of def.models.entries()) {
@@ -94,7 +96,11 @@ export async function loadTrack(pack: Pack, layout: string, gpu: GpuSupport, lim
       if (/^AC_/i.test(node.name) && !node.mesh) markers.set(node.name.toUpperCase(), world);
       const mesh = node.mesh;
       if (mesh && mesh.indices.length >= 3) {
-        if (PHYSICAL.test(node.name)) solid.push({ mesh, matrix: world, surface: table.find(node.name) });
+        if (PHYSICAL.test(node.name)) {
+          const surface = table.find(node.name);
+          solid.push({ mesh, matrix: world, surface });
+          if (table.surfaces[surface]!.kind === 'grass') driven.add(`${fi}|${mesh.material}`);
+        }
         const src = kn5.materials[mesh.material];
         if (active && mesh.visible && mesh.renderable && !isHiddenMaterial(src)) {
           if (!src?.alphaTested) visibleSolid.push({ mesh, matrix: world, surface: 0 });
@@ -123,11 +129,12 @@ export async function loadTrack(pack: Pack, layout: string, gpu: GpuSupport, lim
   for (const b of batches.values()) {
     const key = `${b.kn5}|${b.material}|${b.transparent}`;
     let mat = materials.get(key);
-    if (!mat) materials.set(key, (mat = buildMaterial(files[b.kn5]!, b.material, banks[b.kn5]!, 'track', b.transparent)));
+    if (!mat) materials.set(key, (mat = buildMaterial(files[b.kn5]!, b.material, banks[b.kn5]!, 'track', b.transparent, driven.has(`${b.kn5}|${b.material}`))));
     const mesh = new THREE.Mesh(b.batch.build(), await mat);
     mesh.castShadow = b.cast && !mesh.material.transparent;
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
+    mesh.userData.far = b.lodIn > 0;
     group.add(mesh);
     if (b.lodIn > 0 || b.lodOut < Infinity) cells.push({ mesh, lodIn: b.lodIn, lodOut: b.lodOut });
     if (++done % 40 === 0) { progress('Building scenery', 0.5 + (done / batches.size) * 0.45); await breathe(); }

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { canDecode, decodeBlocks, halve, isDds, parseDds, sampleTexels, type Dds } from './dds.ts';
+import { canDecode, decodeBlocks, halve, isDds, parseDds, sampleTexels, type Dds, type Mip } from './dds.ts';
+import { groundShader } from './ground.ts';
 import type { Kn5, Kn5Material } from './kn5.ts';
-import { finishOf, GREEN, judgeNormals, mapsOf, PAVED, pavedRoughness, reliefOf, type ReliefLayer } from './surface.ts';
+import { coarseness, finishOf, groundOf, GREEN, judgeNormals, mapsOf, PAVED, pavedRoughness, reliefOf, type ReliefLayer } from './surface.ts';
+import { hasBand, layersOf, meanOf, Turf } from './turf.ts';
 
 /** `shading`: 0 plain, 1 surfaces react to light and surroundings, 2 adds the costly parts. */
 export interface TextureLimits { maxSize: number; anisotropy: number; shading?: 0 | 1 | 2 }
@@ -47,12 +49,12 @@ function ddsTexture(dds: Dds, gpu: GpuSupport, maxSize: number, even = false): T
   return t;
 }
 
-/** 64 x 64 texels of a picture, unsmoothed. */
-function samplePicture(bmp: ImageBitmap) {
+/** 64 x 64 texels of a picture. */
+function samplePicture(bmp: ImageBitmap, smooth = false) {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d', { willReadFrequently: true })!;
-  g.imageSmoothingEnabled = false;
+  g.imageSmoothingEnabled = smooth;
   g.drawImage(bmp, 0, 0, 64, 64);
   return new Uint8Array(g.getImageData(0, 0, 64, 64).data.buffer);
 }
@@ -80,6 +82,17 @@ export class TextureBank {
   data(name: string | undefined) { return this.numbers(name, 4).then((r) => r?.map ?? null); }
   /** A normal map, or null if the texture is not really one. */
   relief(name: string) { return this.numbers(name, 8, true); }
+  /** A small copy to look at on the CPU, or null if there is none or only the GPU can read it. */
+  async glance(name: string | undefined): Promise<Mip | null> {
+    try {
+      const data = name && (await this.load(name));
+      if (!data || !data.length) return null;
+      if (!isDds(data)) { const bmp = await this.picture(data, 128), px = samplePicture(bmp, true); bmp.close(); return { data: px, width: 64, height: 64 }; }
+      const { format, mips } = parseDds(data), small = mips.find((m) => Math.max(m.width, m.height) <= 128);
+      if (!small) { const px = sampleTexels(mips.at(-1)!, format); return px && { data: px, width: 64, height: 64 }; }
+      return format === 'rgba' ? small : canDecode(format) ? { ...small, data: decodeBlocks(small, format) } : null;
+    } catch { return null; }
+  }
   private numbers(name: string | undefined, least: number, normals = false): Promise<Relief | null> {
     if (!name) return Promise.resolve(null);
     const key = `${name.toLowerCase()}|${normals}`;
@@ -203,22 +216,8 @@ function addMaps(mat: THREE.MeshStandardMaterial, maps: THREE.Texture, dull: THR
   });
 }
 
-/** Runs on top of any earlier patch: broad patches of lighter and darker ground, so tiled textures stop showing their grid. */
-function weather(mat: THREE.Material, strength: number) {
-  extend(mat, `weather${strength}`, (shader) => {
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec2 vGround;
-      float gHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-      float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y); }`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-      diffuseColor.rgb *= 1.0 + ${strength.toFixed(2)} * (gNoise(vGround * 0.035) + gNoise(vGround * 0.13) * 0.6 + gNoise(vGround * 0.6) * 0.3 - 0.95);`);
-  });
-}
-
-export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, use: 'track' | 'car', transparentMesh: boolean): Promise<THREE.Material> {
+/** `driven`: driving on it counts as grass, which tells what mods with odd names mean. The colour of grass ends up in `userData.turf`. */
+export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, use: 'track' | 'car', transparentMesh: boolean, driven = false): Promise<THREE.Material> {
   const src = kn5.materials[index];
   if (!src) return new THREE.MeshLambertMaterial({ color: 0x888888 });
   const p = src.props, s = src.samplers;
@@ -244,7 +243,7 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
   } else if (use === 'track' && !(paved && shading)) mat = new THREE.MeshLambertMaterial(common);
   else if (use === 'track') {
     // Asphalt: dull from above, but it catches the sun and the sky at the low angles a driver sees.
-    mat = new THREE.MeshStandardMaterial({ ...common, roughness: pavedRoughness(src), metalness: 0, bumpMap: shading === 2 && !relief.length ? map : null, bumpScale: 1.6 });
+    mat = new THREE.MeshStandardMaterial({ ...common, roughness: pavedRoughness(src), metalness: 0 });
     mat.color.multiplyScalar(0.72);
   } else {
     const shiny = THREE.MathUtils.clamp(p.fresnelMaxLevel ?? (/reflection|multimap|windscreen/i.test(src.shader) ? 0.4 : 0), 0, 1);
@@ -277,9 +276,22 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
       // Undo the alpha test/blend side of the diffuse alpha: in AC it masks where the detail (usually paint) shows.
       `{ float a = texture2D(map, vMapUv).a; diffuseColor.rgb *= pow(mix(texture2D(txDetail, vMapUv * detailMult).rgb, vec3(1.0), a), vec3(2.2)); }`, 'detail');
   }
+  const layered = Object.hasOwn(mat, 'customProgramCacheKey'); // has detail textures of its own
   addRelief(mat, relief);
   const maps = mat instanceof THREE.MeshStandardMaterial && map ? await bank.data(mapsOf(src, shading)) : null;
   if (maps) addMaps(mat as THREE.MeshStandardMaterial, maps, dull);
-  if (use === 'track' && shading && (paved || GREEN.test(ground))) weather(mat, paved ? 0.16 : 0.34);
+  if (use !== 'track' || !shading || !ground) return mat;
+  const look = paved || driven || GREEN.test(ground) || groundOf(ground, false, null) ? await bank.glance(s.txDiffuse) : null;
+  const kind = paved ? 'paved' : groundOf(ground, driven, look && meanOf(look));
+  if (kind) {
+    // Whoever brought their own detail and relief gets only a hint of ours.
+    const colour = (layered ? 0.45 : 1) * (kind === 'loose' ? coarseness(ground) : /concrete|cement|beton/i.test(ground) ? 0.6 : 1);
+    extend(mat, `ground-${kind}`, groundShader(kind, { colour, lean: relief.length ? 0.35 : kind === 'loose' ? coarseness(ground) : 1, rubber: look && hasBand(look) ? 0.7 : 1 }));
+  }
+  mat.userData.paved = kind === 'paved';
+  if (kind === 'grass') {
+    const names = layered && /multilayer/i.test(src.shader) ? layersOf(src) : [], [mask = null, ...layers] = await Promise.all((names.length ? [s.txMask, ...names] : []).map((n) => bank.glance(n)));
+    mat.userData.turf = new Turf(look, map, level, mask, layers, p.magicMult ?? 1);
+  }
   return mat;
 }

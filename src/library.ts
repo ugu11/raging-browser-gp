@@ -3,7 +3,7 @@ import { Pack, type Manifest } from './ac/pack.ts';
 import { BUILTIN_CAR, BUILTIN_TRACK, buildBuiltinCar, buildBuiltinTrack, isBuiltin } from './builtin.ts';
 
 /** Imported mods, kept in this browser's IndexedDB and keyed by content hash. */
-export interface Entry { key: string; manifest: Manifest; size: number; borrowed: boolean; addedAt: number;
+export interface Entry { key: string; manifest: Manifest; size: number; borrowed: boolean; addedAt: number; usedAt?: number;
   /** Offered by the server to everyone, so it may not be on this computer yet. */
   shared?: boolean; outlines?: Record<string, string> }
 
@@ -30,11 +30,15 @@ function builtin(key: string) {
   return p;
 }
 
-/** SubtleCrypto needs HTTPS, so plain-http LAN games use the JS hash. It also streams, which keeps memory flat. */
+const hex = (d: Uint8Array) => [...d].map((b) => b.toString(16).padStart(2, '0')).join('');
+/** The browser's own hash is several times faster, but needs HTTPS and everything in memory. LAN games over plain http and huge mods use the other. */
 export async function hashBlob(blob: Blob): Promise<string> {
+  if (globalThis.crypto?.subtle && blob.size < 512 * 1048576) {
+    try { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))); } catch { /* not enough memory */ }
+  }
   const h = sha256.create();
   for (let o = 0; o < blob.size; o += 4 << 20) h.update(new Uint8Array(await blob.slice(o, o + (4 << 20)).arrayBuffer()));
-  return [...h.digest()].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return hex(h.digest());
 }
 
 /** Falls back to memory when the browser refuses storage (private windows). */
@@ -66,8 +70,17 @@ export async function get(key: string): Promise<Pack | undefined> {
   const blob = (await tx('readonly', (_e, b) => b.get(key)).catch(() => undefined)) as Blob | undefined;
   return blob && Pack.open(blob);
 }
-/** Other players' mods are cached for quick rematches, then dropped after a week. */
+/** Remembers that a mod was driven or driven on just now. */
+export async function used(key: string) {
+  const e = (await tx('readonly', (s) => s.get(key)).catch(() => undefined)) as Entry | undefined;
+  if (e) await tx('readwrite', (s) => { s.put({ ...e, usedAt: Date.now() }); }).catch(() => {});
+}
+const KEEP = 5;
+/** Mods from the server and from other players stay for a week after they were last used, and the last few of each kind for good. */
 export async function dropOldBorrowed() {
-  const all = ((await tx('readonly', (e) => e.getAll()).catch(() => [])) ?? []) as Entry[];
-  for (const e of all) if (e.borrowed && Date.now() - e.addedAt > 7 * 86400_000) await remove(e.key);
+  const all = (((await tx('readonly', (e) => e.getAll()).catch(() => [])) ?? []) as Entry[]).filter((e) => e.borrowed), at = (e: Entry) => e.usedAt ?? e.addedAt;
+  for (const kind of ['car', 'track']) {
+    const old = all.filter((e) => e.manifest.kind === kind).sort((a, b) => at(b) - at(a)).slice(KEEP);
+    for (const e of old) if (Date.now() - at(e) > 7 * 86400_000) await remove(e.key);
+  }
 }

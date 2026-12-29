@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Bucket, sign } from '../server/bucket.ts';
 import { Catalog } from '../server/catalog.ts';
@@ -105,6 +106,23 @@ describe('catalogue in a bucket', () => {
     status = 403; only = 'GET'; broken = 1;
     expect((await one.admin('PATCH', `/${a.key}`, '{"name":"No"}')).status).toBe(503);
     expect(JSON.parse(String(store.get('/mods/catalog/catalog.json')))).toHaveLength(2);
+  });
+  it('takes compressed mods, and swaps in the compressed one for a mod it had loose', async () => {
+    const s = await open(), a = await make('A'), gz = gzipSync(a.b), object = `/mods/catalog/${a.key}`;
+    const put = (body: Uint8Array) => s.admin('PUT', `/${a.key}`, new Uint8Array(body));
+    expect((await put(gzipSync(Buffer.from('something else')))).status).toBe(400);
+    expect((await put(gz.subarray(0, -9))).status).toBe(400);
+    expect(store.size).toBe(0);
+    // As kept before there was compression.
+    store.set(object, Buffer.from(a.b));
+    store.set('/mods/catalog/catalog.json', Buffer.from(JSON.stringify([{ key: a.key, size: a.b.length, manifest: { kind: 'car', id: 'x', name: 'A' }, visible: false, name: 'Mine', addedAt: 5 }])));
+    expect((await s.admin('GET', '')).status).toBe(200);
+    expect((await fetch(`${s.base}/catalog/${a.key}`)).status).toBe(404); // hidden
+    const res = await put(gz);
+    expect([res.status, await res.json()]).toEqual([200, { key: a.key, size: a.b.length, packed: gz.length, manifest: { kind: 'car', id: 'x', name: 'A' }, visible: false, name: 'Mine', addedAt: 5 }]);
+    expect(new Uint8Array(gunzipSync(store.get(object)!))).toEqual(a.b);
+    await s.admin('PATCH', `/${a.key}`, '{"visible":true}');
+    expect(gunzipSync(await (await fetch(`${s.base}/catalog/${a.key}`)).arrayBuffer())).toEqual(Buffer.from(a.b));
   });
   it('never replaces a catalogue it could not read', async () => {
     store.set('/mods/catalog/catalog.json', Buffer.from('[]'));

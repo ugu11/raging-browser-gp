@@ -1,4 +1,4 @@
-import { effectiveManifest, type CatalogItem } from '../../shared/catalog.ts';
+import { downloadSize, effectiveManifest, type CatalogItem } from '../../shared/catalog.ts';
 import { Pack, type CarSpecs } from '../ac/pack.ts';
 import * as library from '../library.ts';
 import { fetchDirect } from './download.ts';
@@ -22,7 +22,7 @@ export const has = (key: string) => items.has(key);
 export function specs(key: string): CarSpecs | undefined { const i = items.get(key); return i && effectiveManifest(i).specs; }
 export function entries(kind: 'car' | 'track'): library.Entry[] {
   return [...items.values()].filter((i) => i.manifest.kind === kind)
-    .map((i) => ({ key: i.key, manifest: { ...effectiveManifest(i), files: [] }, size: i.size, borrowed: false, addedAt: i.addedAt, shared: true, outlines: i.outlines }));
+    .map((i) => ({ key: i.key, manifest: { ...effectiveManifest(i), files: [] }, size: downloadSize(i), borrowed: false, addedAt: i.addedAt, shared: true, outlines: i.outlines }));
 }
 /** Downloads a pack once, however many callers want it. */
 export function fetchPack(key: string, progress: (f: number) => void): Promise<Pack> {

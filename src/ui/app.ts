@@ -97,7 +97,13 @@ export class App {
     if (!this.cars.some((c) => c.key === this.saved.car.key)) this.saved.car = DEFAULTS.car;
     if (!this.tracks.some((c) => c.key === this.saved.track.key)) this.saved.track = DEFAULTS.track;
     this.changed();
-    void this.showCar();
+    void this.showCar().then(() => this.fetchTrack());
+  }
+  /** Has the chosen track here before anyone presses Drive. In a lobby that is ContentSync's work. */
+  private async fetchTrack() {
+    const { key } = this.saved.track;
+    if (this.lobby || !catalog.has(key) || (navigator as { connection?: { saveData?: boolean } }).connection?.saveData || (await library.get(key))) return;
+    await catalog.fetchPack(key, () => {}).catch(() => {}); // pressing Drive tries again and says what is wrong
   }
   changed() { this.render(); }
   private save() { try { localStorage.setItem(STORE, JSON.stringify(this.saved)); } catch { /* private window */ } }
@@ -123,6 +129,7 @@ export class App {
   /** From this computer, or from the server's catalogue the first time. */
   private async pack(key: string, name: string) {
     const local = await library.get(key);
+    if (local) void library.used(key);
     if (local || !catalog.has(key)) return local;
     const text = `Downloading ${name}`, base = this.loadingRace ? this.busy?.f ?? 0 : 0;
     try {
@@ -252,6 +259,7 @@ export class App {
     this.saved.track = { key: e.key, layout, name: l?.name ?? e.manifest.name };
     this.save();
     if (this.isHost) this.setLobby({ track: this.saved.track });
+    void this.fetchTrack();
     this.open(null);
   }
 

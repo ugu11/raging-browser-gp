@@ -1,16 +1,16 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { createReadStream, openAsBlob } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { SPEC_LIMITS, type CatalogChange, type CatalogItem, type SpecChanges } from '../shared/catalog.ts';
+import { downloadSize, SPEC_LIMITS, type CatalogChange, type CatalogItem, type SpecChanges } from '../shared/catalog.ts';
 import { isClass } from '../src/ac/class.ts';
 import { ASPIRATIONS, engineCode, ENGINES, type EngineSpecs } from '../src/ac/engine.ts';
 import { Pack } from '../src/ac/pack.ts';
 import type { Bucket } from './bucket.ts';
 import { clean, readJson } from './json.ts';
-import { HASH, receiveFile } from './receive.ts';
+import { HASH, receiveFile, unpacked } from './receive.ts';
 
 const SESSION_MS = 12 * 3600_000, LOCKOUT_MS = 15 * 60_000, MAX_FAILURES = 8;
 const digest = (s: string) => createHash('sha256').update(s).digest();
@@ -123,6 +123,8 @@ export class Catalog {
     return !!this.password && !!until && Number(until) > Date.now() && timingSafeEqual(Buffer.from(seal!), Buffer.from(this.seal(until)));
   }
 
+  private mayRead(key: string, req: IncomingMessage) { const i = this.items.get(key); return !!i && (i.visible || this.signedIn(req)); }
+
   async handle(req: IncomingMessage, res: ServerResponse, path: string, ip: string) {
     const reply = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body)); };
     const fail = (code: number, error: string) => { req.resume(); reply(code, { error }); };
@@ -131,17 +133,16 @@ export class Catalog {
     if (!area.startsWith('admin') && Date.now() - this.failedAt > RETRY_MS) await this.fresh(this.ready ? this.limits.fresh ?? Infinity : 0);
     if (area === 'catalog-link') {
       // Straight from the bucket when there is one, which spares this server the traffic.
-      if (!this.items.get(key)?.visible) return fail(404, 'No longer available');
+      if (!this.mayRead(key, req)) return fail(404, 'No longer available');
       return reply(200, { url: this.link(key) });
     }
     if (area === 'catalog') {
       if (req.method !== 'GET') return fail(405, 'Not allowed');
       if (!key) return reply(200, [...this.items.values()].filter((i) => i.visible));
-      const item = this.items.get(key);
-      if (!item?.visible) return fail(404, 'No longer available');
+      if (!this.mayRead(key, req)) return fail(404, 'No longer available');
       const path = await this.pathOf(key).catch((e) => { console.error(e); return null; });
       if (!path) return fail(502, 'The file cannot be fetched from storage right now');
-      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': item.size, 'cache-control': 'public, max-age=31536000, immutable' });
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': (await stat(path)).size, 'cache-control': 'public, max-age=31536000, immutable' });
       return void (await pipeline(createReadStream(path), res).catch(() => {}));
     }
     if (!this.password) return fail(403, 'The admin page is off. Set ADMIN_PASSWORD (8 characters or more) on the server and restart it');
@@ -186,23 +187,24 @@ export class Catalog {
 
   private async upload(req: IncomingMessage, reply: (c: number, b: unknown) => void, fail: (c: number, e: string) => void, key: string) {
     const known = this.items.get(key);
-    if (known) { req.resume(); return reply(200, known); }
+    if (known?.packed) { req.resume(); return reply(200, known); }
     const size = Number(req.headers['content-length']);
     if (!(size > 0)) return fail(411, 'Length required');
     if (size > this.limits.file) return fail(413, `Mods are limited to ${Math.round(this.limits.file / 1048576)} MB on this server`);
-    const used = [...this.items.values()].reduce((s, i) => s + i.size, this.incoming);
+    const used = [...this.items.values()].reduce((s, i) => s + (i.key === key ? 0 : downloadSize(i)), this.incoming);
     if (used + size > this.limits.total) return fail(507, 'The catalogue is full. Delete something first');
     this.incoming += size;
     const path = join(this.dir, key);
     try {
-      await receiveFile(req, path, key, size);
-      const { files: _files, ...manifest } = (await Pack.open(await openAsBlob(path))).manifest;
-      const item: CatalogItem = { key, size, manifest: { ...manifest, name: clean(manifest.name, 80) || manifest.id }, visible: true, addedAt: Date.now() };
-      await this.bucket?.putFile(objectOf(key), path, key);
+      const sent = await receiveFile(req, path, key, size), { files, ...manifest } = await Pack.peek(await unpacked(path));
+      const fresh: CatalogItem = { key, size: files.reduce((n, [, s]) => n + s, 0), packed: size, manifest: { ...manifest, name: clean(manifest.name, 80) || manifest.id }, visible: true, addedAt: Date.now() };
+      await this.bucket?.putFile(objectOf(key), path, sent);
       if (!(await this.fresh(0))) throw new Error('the storage bucket cannot be read right now'); // an upload can take minutes
+      // Already here, but stored uncompressed until now: only that changes.
+      const now = this.items.get(key), item = now ? { ...now, packed: size } : fresh;
       await this.commit(key, item);
       if (this.bucket) await this.trim(key);
-      reply(201, item);
+      reply(now ? 200 : 201, item);
     } catch (e) {
       if (!this.items.has(key)) await rm(path, { force: true });
       if (req.complete) fail(400, `Upload failed: ${(e as Error).message}`);

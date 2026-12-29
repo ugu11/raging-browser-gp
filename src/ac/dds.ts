@@ -68,6 +68,15 @@ function unpack(raw: Uint8Array, count: number, bytes: number, masks: number[]):
     const shift = 31 - Math.clz32(m & -m);
     return { m, shift, max: (m >>> shift) || 1 };
   });
+  // Nearly every such texture has a whole byte per channel, and some have millions of texels.
+  if (ch.every((k) => !k || (k.max === 255 && k.shift % 8 === 0 && k.shift >> 3 < bytes))) {
+    for (let c = 0; c < 4; c++) {
+      const k = ch[c];
+      if (k) for (let i = c, o = k.shift >> 3; i < out.length; i += 4, o += bytes) out[i] = raw[o]!;
+      else if (c === 3) for (let i = 3; i < out.length; i += 4) out[i] = 255;
+    }
+    return out;
+  }
   for (let i = 0; i < count; i++) {
     let px = 0;
     for (let b = 0; b < bytes; b++) px |= raw[i * bytes + b]! << (b * 8);

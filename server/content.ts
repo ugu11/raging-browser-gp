@@ -93,7 +93,7 @@ export class ContentStore {
       if (req.method !== 'PUT') return end(404, 'Not uploaded yet');
       await this.sweepBucket().catch((e) => console.error('Old mods stay in the bucket:', (e as Error).message));
       const path = join(this.dir, `${hash}.${randomBytes(4).toString('hex')}`); // two drivers may bring the same car at once
-      return this.receive(req, end, path, hash, async () => { try { await bucket.putFile(object, path, hash); } finally { await rm(path, { force: true }); } });
+      return this.receive(req, end, path, hash, async (sent) => { try { await bucket.putFile(object, path, sent); } finally { await rm(path, { force: true }); } });
     }
     if (req.method === 'PUT') { req.resume(); return end(200); }
     if (req.method === 'HEAD') return end(200);
@@ -106,15 +106,14 @@ export class ContentStore {
     await rm(copy, { force: true });
   }
 
-  private async receive(req: IncomingMessage, end: (c: number, m?: string) => void, path: string, hash: string, then = async () => {}) {
+  private async receive(req: IncomingMessage, end: (c: number, m?: string) => void, path: string, hash: string, then = async (_sent: string) => {}) {
     const { file, total } = this.limits, declared = Number(req.headers['content-length']);
     if (!(declared > 0)) return end(411, 'Length required');
     if (declared > file) return end(413, `Mods are limited to ${Math.round(file / 1048576)} MB on this server`);
     if (this.used + declared > total) return end(507, 'The server has no room for more mods right now');
     this.used += declared;
     try {
-      await receiveFile(req, path, hash, declared);
-      await then();
+      await then(await receiveFile(req, path, hash, declared));
       end(201);
     } catch (e) {
       this.used -= declared;

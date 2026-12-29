@@ -170,7 +170,7 @@ A track is recognised by the contents of the mod, so everyone needs the same ver
 
 Open **Change car** or **Change** (track) and drop in a `.zip`, `.7z`, `.rar`, a bare `.kn5`, or an unpacked mod folder. One archive can hold several cars and tracks. Your own Assetto Corsa installation works as well: drop a folder from `content/cars` or `content/tracks`.
 
-Mods are stored in your browser. When you use one in a lobby it is sent to the server so the other drivers can fetch it. Only members of that lobby can download it, and it is deleted about an hour after the last lobby stops using it. Only share mods whose authors allow it.
+Mods are stored in your browser. Those that come from the server or from other players are deleted a week after you last used them, except the last five cars and five tracks. When you use one in a lobby it is sent to the server so the other drivers can fetch it. Only members of that lobby can download it, and it is deleted about an hour after the last lobby stops using it. Only share mods whose authors allow it.
 
 ### For everyone, from the admin page
 
@@ -179,6 +179,9 @@ Set `ADMIN_PASSWORD` (8 characters or more) on the server and open `/admin`. Car
 - rename cars, tracks and layouts
 - change a car's power, weight, top speed, tyre grip, driven wheels, type (road, sports, GT, prototype or formula) and engine sound
 - hide something without losing it, or delete it
+- compress mods that were added before the game did that by itself: the page says so if there are any. It downloads each one and sends it back, which takes a while
+
+Mods are compressed before they are sent and unpacked while they download. The track you chose starts downloading before you press Drive, unless the browser asks to save data.
 
 The files and changes live in a bucket if you set one up (below), otherwise in `DATA_DIR/catalog`. Without a bucket, `DATA_DIR` must be on a disk that survives restarts and deployments, and many hosts wipe theirs. Use HTTPS, or the password travels in the clear. Everything visible there can be downloaded by anyone who can open the game, so only add mods whose authors allow it.
 

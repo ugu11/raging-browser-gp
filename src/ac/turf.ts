@@ -66,16 +66,16 @@ export class Turf {
 /** A road picture that is already darker along the middle than beside it, which is how most tracks draw their own rubber. */
 export function hasBand({ data, width, height }: Mip): boolean {
   // Looks both ways, because roads are mapped along either side of a picture. White lines are left out.
-  const lum = (x: number, y: number) => { const i = (y * width + x) * 4; return data[i]! * 0.3 + data[i + 1]! * 0.59 + data[i + 2]! * 0.11; };
+  if (width < 16 || height < 16) return false;
+  const lum = Float64Array.from({ length: width * height }, (_, k) => data[k * 4]! * 0.3 + data[k * 4 + 1]! * 0.59 + data[k * 4 + 2]! * 0.11), cap = lum.slice().sort()[lum.length >> 1]! * 1.3;
   const profile = (n: number, m: number, at: (i: number, j: number) => number) => {
-    const all = Array.from({ length: n * m }, (_, k) => at(k % n, Math.floor(k / n))).sort((a, b) => a - b), cap = all[all.length >> 1]! * 1.3;
     const halves = [new Float64Array(8), new Float64Array(8)] as const;
     let mean = 0;
     for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) { const v = Math.min(cap, at(i, j)); mean += v / n / m; halves[j * 2 < m ? 0 : 1][Math.floor((i / n) * 8)]! += (v * 16) / n / m; }
     // The same in both halves, or it is only a patchy picture.
     return mean > 0 && halves[0].reduce((s, v, i) => s + (v / mean - 1) * (halves[1][i]! / mean - 1), 0) / 8 > 0.0016;
   };
-  return width >= 16 && height >= 16 && (profile(width, height, lum) || profile(height, width, (i, j) => lum(j, i)));
+  return profile(width, height, (x, y) => lum[y * width + x]!) || profile(height, width, (y, x) => lum[y * width + x]!);
 }
 
 export const layersOf = (m: Kn5Material) => (['R', 'G', 'B', 'A'] as const).map((n) => m.samplers[`txDetail${n}`]);

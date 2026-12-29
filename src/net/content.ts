@@ -3,7 +3,7 @@ import { Pack } from '../ac/pack.ts';
 import { isBuiltin } from '../builtin.ts';
 import * as library from '../library.ts';
 import * as catalog from './catalog.ts';
-import { fetchDirect, sendFile } from './download.ts';
+import { compress, fetchDirect, sendFile } from './download.ts';
 import { apiBase } from './server.ts';
 
 /**
@@ -56,13 +56,14 @@ export class ContentSync {
     const url = `${apiBase}/api/content/${key}`, { signal } = job.abort;
     const local = await library.get(key);
     if (local) {
+      void library.used(key);
       this.have.add(key);
       const head = await fetch(url, { method: 'HEAD', headers: this.headers(), signal });
       // Anyone holding a mod may supply it, but the person who picked it normally does.
       if (head.status === 404 && this.mine.has(key)) {
         this.uploading = true;
         try {
-          const r = await sendFile(`/api/content/${key}`, local.blob, this.headers(), undefined, signal);
+          const r = await sendFile(`/api/content/${key}`, await compress(local.blob), this.headers(), undefined, signal);
           if (r.status >= 300) throw new Error(r.text || `Upload failed (${r.status})`);
         } finally { this.uploading = false; }
       }

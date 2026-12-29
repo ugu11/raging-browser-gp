@@ -4,18 +4,18 @@ import '@fontsource/saira-condensed/latin-700.css';
 import './style.css';
 import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { effectiveManifest, SPEC_LIMITS, type CatalogChange, type CatalogItem, type SpecChanges } from '../shared/catalog.ts';
+import { downloadSize, effectiveManifest, SPEC_LIMITS, type CatalogChange, type CatalogItem, type SpecChanges } from '../shared/catalog.ts';
 import { fromDrop, fromFileList, openArchive, type SourceFile } from './ac/archive.ts';
 import { CLASSES, classOf, type CarClass } from './ac/class.ts';
 import { ASPIRATIONS, engineCode, engineName, ENGINES, type EngineSpecs } from './ac/engine.ts';
 import { importMods } from './ac/import.ts';
 import type { Pack } from './ac/pack.ts';
 import { hashBlob } from './library.ts';
-import { sendFile } from './net/download.ts';
+import { compress, fetchDirect, sendFile } from './net/download.ts';
 import { apiBase } from './net/server.ts';
 import { Outline, outlineOf } from './ui/outline.tsx';
 
-const TOKEN = 'rbgp-admin';
+const TOKEN = 'rbgp-admin', megabytes = (n: number) => `${Math.max(1, Math.round(n / 1048576))} MB`;
 class SignedOut extends Error {}
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -54,12 +54,39 @@ function Admin() {
   useEffect(() => { if (sample) void bucketRefuses(sample).then(setDetour); }, [sample]);
   const put = (item: CatalogItem) => setItems((l) => [...(l ?? []).filter((i) => i.key !== item.key), item]);
 
+  const send = async (key: string, name: string, blob: Blob) => {
+    setBusy({ text: `Compressing ${name}` });
+    const res = await sendFile(`/api/admin/catalog/${key}`, await compress(blob), { authorization: `Bearer ${sessionStorage.getItem(TOKEN)}` }, (f) => setBusy({ text: `Sending ${name} ${Math.round(f * 100)}%`, f }));
+    return answer<CatalogItem>(res.status, res.text);
+  };
+  /** Mods from before they were stored compressed. */
+  const loose = items?.filter((i) => !i.packed) ?? [];
+  const compressAll = async () => {
+    if (working.current) return;
+    working.current = true;
+    setNote('');
+    const problems: string[] = [], headers = { authorization: `Bearer ${sessionStorage.getItem(TOKEN)}` };
+    let before = 0, after = 0;
+    for (const [n, i] of loose.entries()) {
+      const name = `${effectiveManifest(i).name} (${n + 1} of ${loose.length})`;
+      try {
+        const { url } = await fetch(`${apiBase}/api/catalog-link/${i.key}`, { headers }).then((r) => r.json()) as { url?: string };
+        const blob = await fetchDirect(url, () => fetch(`${apiBase}/api/catalog/${i.key}`, { headers }), i.key, (f) => setBusy({ text: `Fetching ${name} ${Math.round(f * 100)}%`, f }));
+        const item = await send(i.key, name, blob);
+        put(item);
+        before += item.size; after += downloadSize(item);
+      } catch (e) { if (e instanceof SignedOut) { failed(e); break; } problems.push(`${name}: ${(e as Error).message}`); }
+    }
+    working.current = false;
+    setBusy(null);
+    setNote([after && `Compressed. Players now download ${megabytes(after)} instead of ${megabytes(before)}.`, ...problems].filter(Boolean).join(' '));
+  };
+
   const upload = async (pack: Pack) => {
     const { name } = pack.manifest;
     setBusy({ text: `Checking ${name}` });
     const key = await hashBlob(pack.blob);
-    const res = await sendFile(`/api/admin/catalog/${key}`, pack.blob, { authorization: `Bearer ${sessionStorage.getItem(TOKEN)}` }, (f) => setBusy({ text: `Sending ${name} ${Math.round(f * 100)}%`, f }));
-    let item = answer<CatalogItem>(res.status, res.text);
+    let item = await send(key, name, pack.blob);
     if (pack.manifest.kind === 'track' && !item.outlines) {
       const outlines: Record<string, string> = {};
       for (const l of pack.manifest.layouts ?? []) outlines[l.id] = await outlineOf(pack, l.id).catch(() => '');
@@ -117,6 +144,7 @@ function Admin() {
     {busy && <div class="inline" role="status"><p>{busy.text}</p><progress value={busy.f} max={1} /></div>}
     {note && !busy && <p class="inline" role="status">{note}</p>}
     {error && <p class="inline" role="alert">{error} <button class="link" onClick={() => void load()}>Try again</button></p>}
+    {loose.length > 0 && !busy && <p class="inline">{loose.length === 1 ? 'One mod is' : `${loose.length} mods are`} stored uncompressed and slow to download. <button class="link" onClick={() => void compressAll()}>Compress now</button></p>}
     {detour && <p class="inline" role="alert">The bucket does not accept downloads from this site, so every mod goes through your server and uses its traffic. Allow this address in the bucket's CORS rules, for the S3-compatible API.</p>}
     {items && (['car', 'track'] as const).map((kind) => <section key={kind}>
       <h2>{kind === 'car' ? 'Cars' : 'Tracks'} <span>{of(kind).length}</span></h2>
@@ -183,7 +211,7 @@ function Row({ item, change, remove }: { item: CatalogItem; change: (c: CatalogC
   const [editing, setEditing] = useState(false), [sure, setSure] = useState(false);
   const m = effectiveManifest(item), s = m.specs, first = m.layouts?.[0]?.id ?? '';
   const about = [s && `${Math.round(s.power / 745.7)} hp, ${Math.round(s.mass)} kg, ${s.drive}, ${Math.round(s.topSpeed * 3.6)} km/h`,
-    m.layouts && m.layouts.length > 1 && `${m.layouts.length} layouts`, m.author, `${Math.max(1, Math.round(item.size / 1048576))} MB`].filter(Boolean).join(', ');
+    m.layouts && m.layouts.length > 1 && `${m.layouts.length} layouts`, m.author, megabytes(downloadSize(item))].filter(Boolean).join(', ');
   return <li class={item.visible ? '' : 'off'}>
     {m.kind === 'track' && <Outline id={item.key} layout={first} known={item.outlines?.[first]} />}
     <div class="modname"><b>{m.name}</b><span>{about}</span></div>

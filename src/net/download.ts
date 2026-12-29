@@ -2,20 +2,32 @@ import { UPLOAD_CHUNK, type UploadAnswer, type UploadRequest } from '../../share
 import { hashBlob } from '../library.ts';
 import { wsUrl } from './server.ts';
 
-/** Reads a content pack to the end, reporting progress, and refuses it unless it matches its hash. */
+const gzipped = (d: Uint8Array) => d[0] === 0x1f && d[1] === 0x8b;
+
+/** Mods travel compressed: textures shrink to half, those of many cars to a fifth. */
+export async function compress(blob: Blob): Promise<Blob> {
+  if (typeof CompressionStream === 'undefined') return blob;
+  return new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+}
+
+/** Reads a content pack to the end, unpacking it as it comes in, and refuses it unless it matches its hash. */
 export async function readPack(res: Response, key: string, progress: (f: number) => void): Promise<Blob> {
   if (!res.ok || !res.body) throw new Error((await res.text()) || `Download failed (${res.status})`);
-  const total = Number(res.headers.get('content-length')) || 1, chunks: Uint8Array<ArrayBuffer>[] = [];
+  const total = Number(res.headers.get('content-length')) || 1, reader = res.body.getReader(), first = await reader.read();
   let got = 0, shown = 0;
-  for (const reader = res.body.getReader(); ;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    got += value.length;
-    const f = Math.min(1, got / total) * 0.98;
-    if (f - shown > 0.02) { shown = f; progress(f); }
-  }
-  const blob = new Blob(chunks);
+  const bytes = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    async pull(to) {
+      const { done, value } = got ? await reader.read() : first;
+      if (done) return to.close();
+      got += value.length;
+      to.enqueue(value);
+      const f = Math.min(1, got / total) * 0.98;
+      if (f - shown > 0.02) { shown = f; progress(f); }
+    },
+    cancel: (why) => reader.cancel(why),
+  });
+  // Into a blob directly, which the browser may keep on disk.
+  const blob = await new Response(first.value && gzipped(first.value) ? bytes.pipeThrough(new DecompressionStream('gzip')) : bytes).blob();
   if ((await hashBlob(blob)) !== key) throw new Error('A downloaded mod was damaged in transit');
   return blob;
 }

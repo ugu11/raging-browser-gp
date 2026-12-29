@@ -88,6 +88,18 @@ export interface Manifest {
 
 const MAGIC = 'RBGPACK1';
 
+function manifestLength(head: Uint8Array): number {
+  if (new TextDecoder().decode(head.subarray(0, 8)) !== MAGIC) throw new Error('Not a content pack');
+  const len = new DataView(head.buffer, head.byteOffset).getUint32(8, true);
+  if (len > 8e6) throw new Error('Content pack manifest is too large');
+  return len;
+}
+function manifestIn(json: string): Manifest {
+  const m = JSON.parse(json) as Manifest;
+  if ((m.kind !== 'car' && m.kind !== 'track') || !Array.isArray(m.files)) throw new Error('Bad content pack manifest');
+  return m;
+}
+
 export class Pack {
   readonly manifest: Manifest;
   readonly blob: Blob;
@@ -103,12 +115,21 @@ export class Pack {
   }
   static async open(blob: Blob): Promise<Pack> {
     const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
-    if (new TextDecoder().decode(head.subarray(0, 8)) !== MAGIC) throw new Error('Not a content pack');
-    const len = new DataView(head.buffer).getUint32(8, true);
-    if (len > 8e6) throw new Error('Content pack manifest is too large');
-    const m = JSON.parse(await blob.slice(12, 12 + len).text()) as Manifest;
-    if ((m.kind !== 'car' && m.kind !== 'track') || !Array.isArray(m.files)) throw new Error('Bad content pack manifest');
-    return new Pack(m, blob, 12 + len);
+    const len = manifestLength(head);
+    return new Pack(manifestIn(await blob.slice(12, 12 + len).text()), blob, 12 + len);
+  }
+  /** Only the manifest, for when the rest is not at hand. */
+  static async peek(bytes: AsyncIterable<Uint8Array>): Promise<Manifest> {
+    let head = new Uint8Array(0);
+    for await (const b of bytes) {
+      const more = new Uint8Array(head.length + b.length);
+      more.set(head); more.set(b, head.length);
+      head = more;
+      if (head.length < 12) continue;
+      const len = manifestLength(head);
+      if (head.length >= 12 + len) return manifestIn(new TextDecoder().decode(head.subarray(12, 12 + len)));
+    }
+    throw new Error('Not a content pack');
   }
   static build(manifest: Omit<Manifest, 'files'>, files: { path: string; data: Blob | Uint8Array<ArrayBuffer> }[]): Pack {
     const full: Manifest = { ...manifest, files: files.map((f) => [f.path, f.data instanceof Blob ? f.data.size : f.data.length]) };

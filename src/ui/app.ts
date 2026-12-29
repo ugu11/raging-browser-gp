@@ -1,4 +1,4 @@
-import { outlookOf, type CarChoice, type LobbyState, type Outlook, type TrackChoice } from '../../shared/protocol.ts';
+import { MODES, outlookOf, type CarChoice, type LobbyState, type Mode, type Outlook, type TrackChoice } from '../../shared/protocol.ts';
 import { fromDrop, fromFileList, openArchive, type SourceFile } from '../ac/archive.ts';
 import { loadCar, type CarModel } from '../ac/car.ts';
 import { importMods } from '../ac/import.ts';
@@ -25,16 +25,17 @@ import * as catalog from '../net/catalog.ts';
 import { NetClient } from '../net/client.ts';
 import { ContentSync } from '../net/content.ts';
 import { bestRun, DRIFT_ALONE, saveRun } from './drift-runs.ts';
+import { placeOf } from './scenes.ts';
 import { Showroom } from './showroom.ts';
 
 interface CarSetup { on: boolean; setup: Setup }
-interface Saved extends Outlook { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; ghost: GhostKind; grass: boolean; wheel: Wheel | null; wheelRange: number; touch: TouchMode; joystick: 'left' | 'right'; /** Per car. Kept while switched off. */ setups: Record<string, CarSetup> }
+interface Saved extends Outlook { mode: Mode; name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; ghost: GhostKind; grass: boolean; wheel: Wheel | null; wheelRange: number; touch: TouchMode; joystick: 'left' | 'right'; /** Per car. Kept while switched off. */ setups: Record<string, CarSetup> }
 const DEFAULTS: Saved = {
-  name: '', car: { key: BUILTIN_CAR, name: 'Starter GT', skin: 'Signal' }, track: { key: BUILTIN_TRACK, layout: '', name: 'Starter Raceway' },
+  mode: 'laps', name: '', car: { key: BUILTIN_CAR, name: 'Starter GT', skin: 'Signal' }, track: { key: BUILTIN_TRACK, layout: '', name: 'Starter Raceway' },
   quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1, racingLine: true, ghost: 'off', grass: true, wheel: null, wheelRange: 0.4, touch: 'auto', joystick: 'left', setups: {}, ...outlookOf(null),
 };
 const STORE = 'rbgp';
-export const load = (): Saved => { try { const s = JSON.parse(localStorage.getItem(STORE) ?? '{}'); return { ...DEFAULTS, ...s, ...outlookOf(s) }; } catch { return DEFAULTS; } };
+export const load = (): Saved => { try { const s = JSON.parse(localStorage.getItem(STORE) ?? '{}'); return { ...DEFAULTS, ...s, ...outlookOf(s), mode: MODES.includes(s.mode) ? s.mode : DEFAULTS.mode }; } catch { return DEFAULTS; } };
 
 export type Dialog = 'cars' | 'tracks' | 'settings' | 'controllers' | 'menu' | 'account' | 'board' | 'setup' | null;
 
@@ -73,7 +74,7 @@ export class App {
   constructor(canvas: HTMLCanvasElement, render: () => void) {
     this.render = render;
     this.stage = new Stage(canvas, this.saved.quality);
-    this.showroom = new Showroom(this.stage);
+    this.showroom = new Showroom(this.stage, placeOf(this.mode));
     this.showroom.show(true);
     this.stage.renderer.setAnimationLoop((t) => this.frame(t));
     addEventListener('gamepadconnected', ({ gamepad: g }) => {
@@ -105,7 +106,7 @@ export class App {
     if (this.lobby || !catalog.has(key) || (navigator as { connection?: { saveData?: boolean } }).connection?.saveData || (await library.get(key))) return;
     await catalog.fetchPack(key, () => {}).catch(() => {}); // pressing Drive tries again and says what is wrong
   }
-  changed() { this.render(); }
+  changed() { if (!this.session && !this.loadingRace) this.showroom.setPlace(placeOf(this.mode)); this.render(); }
   private save() { try { localStorage.setItem(STORE, JSON.stringify(this.saved)); } catch { /* private window */ } }
   say(text: string) {
     this.toast = text;
@@ -229,6 +230,9 @@ export class App {
     else { this.dropModels(new Set()); this.dropTrack(); void this.showCar(); }
   }
   /** The host's choice is everyone's. */
+  /** The kind of race: the lobby's, or what was picked on the first page. */
+  get mode(): Mode { return this.lobby?.settings.mode ?? this.saved.mode; }
+  setMode(mode: Mode) { this.saved.mode = mode; this.save(); if (this.isHost) this.setLobby({ mode }); this.changed(); }
   setOutlook(change: Partial<Outlook>) { Object.assign(this.saved, change); this.save(); if (this.isHost) this.setLobby(change); this.changed(); }
   chooseCar(e: library.Entry, skin?: string) {
     const skins = e.manifest.skins ?? [];
@@ -399,7 +403,7 @@ export class App {
       this.stage.compile();
       return true;
     } catch (e) {
-      this.menuLight();
+      this.showroom.show(true);
       this.say(`Could not start: ${(e as Error).message}`);
       return false;
     } finally { this.loadingRace = false; this.busy = null; this.changed(); }
@@ -419,10 +423,8 @@ export class App {
   private endSession() {
     this.session?.dispose();
     this.session = this.haunt = null;
-    this.menuLight();
+    this.showroom.show(true);
   }
-  /** The menus show the car on a clear day, whatever it was on track. */
-  private menuLight() { this.stage.setOutlook(outlookOf(null)); this.showroom.show(true); }
   leaveSession() {
     this.dialog = null;
     if (this.lobby) this.leaveLobby();
@@ -447,7 +449,7 @@ export class App {
       joined: () => {
         this.connecting = false;
         history.replaceState(null, '', `#${net.code}`);
-        if (this.lobby?.hostId === net.id && this.lobby.phase === 'lobby' && this.lobby.players.length === 1) this.setLobby({ track: this.saved.track, ...outlookOf(this.saved) });
+        if (this.lobby?.hostId === net.id && this.lobby.phase === 'lobby' && this.lobby.players.length === 1) this.setLobby({ mode: this.saved.mode, track: this.saved.track, ...outlookOf(this.saved) });
       },
       race: () => { this.starting = this.starting.then(() => this.startOnline(net)); },
       car: (slot, s) => this.session?.receive(slot, s),

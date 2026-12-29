@@ -87,8 +87,10 @@ export class PostChain {
     for (const s of this.shade) s.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
     this.glow.forEach((g, i) => g.setSize(Math.max(1, w >> (i + 1)), Math.max(1, h >> (i + 1))));
   }
-  /** `rush` 0..1 is how strongly speed blurs the edges. */
-  render(r: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, rush: number) {
+  /** `rush` 0..1 is how strongly speed blurs the edges, `covered` the part of the width that nobody sees. */
+  render(r: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, rush: number, covered = 0) {
+    // A little more than is seen, because glow and shade look beyond the edge.
+    for (const t of [this.scene, ...this.shade, ...this.glow]) { t.scissorTest = covered > 0; t.scissor.set(Math.floor(t.width * covered * 0.95), 0, t.width, t.height); }
     const u = (q: FullScreenQuad) => (q.material as THREE.ShaderMaterial).uniforms, auto = r.autoClear;
     r.setRenderTarget(this.scene);
     r.render(scene, camera);

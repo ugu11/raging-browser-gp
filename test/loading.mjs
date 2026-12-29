@@ -88,7 +88,7 @@ try {
     for (let i = 1; i <= 8; i++) s.put({ key: `old${i}`, manifest: { kind: 'car', id: 'x', name: 'x', files: [] }, size: 1, borrowed: true, addedAt: Date.now() - 30 * 86400_000, usedAt: Date.now() - (10 + i) * 86400_000 });
     s.put({ key: 'mine', manifest: { kind: 'car', id: 'x', name: 'x', files: [] }, size: 1, borrowed: false, addedAt: 1 });
     await new Promise((ok) => { t.oncomplete = ok; });
-  }).then(async () => { await p.evaluate(() => localStorage.clear()); await p.reload(); await button(p, 'Drive').waitFor(); await p.waitForTimeout(500); return kept(p); });
+  }).then(async () => { await p.evaluate(() => localStorage.clear()); await p.reload(); await button(p, 'Drive').waitFor(); for (let i = 0; i < 50 && (await kept(p)).includes('old8'); i++) await p.waitForTimeout(200); return kept(p); });
   assert.deepEqual(left.filter((k) => /^(old|mine)/.test(k)).sort(), ['mine', 'old1', 'old2', 'old3', 'old4', 'old5']);
   console.log('keeps the last five');
   assert.deepEqual(errors, []);

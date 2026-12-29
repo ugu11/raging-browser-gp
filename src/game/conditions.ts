@@ -28,6 +28,8 @@ export interface Conditions {
   greens: readonly [number, number, number, number];
   /** How wet everything is and how hard it rains, 0 to 1, and how strong the wind is, 1 being a light breeze. */
   wet: number; rain: number; wind: number;
+  /** Half the width of the shadowed area, in metres, where a small one will do and sharper shadows are better. */
+  reach?: number;
 }
 
 const DAY: Conditions = {

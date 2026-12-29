@@ -33,7 +33,7 @@ export function Root({ app }: P) {
   return <>
     {app.session ? <HudMount app={app} /> : <main class="menu">
       <section class="panel">
-        <h1>Raging<br />Browser GP</h1>
+        <h1>Raging <br />Browser GP</h1>
         {app.lobby ? <Lobby app={app} /> : <Home app={app} />}
         <footer><div class="row"><button class="link" onClick={() => app.open('settings')}>Settings</button>{app.accounts && <a class="link" href={recordsPage()} target="_blank">Track records</a>}</div><Keys /></footer>
       </section>
@@ -75,6 +75,7 @@ function Home({ app }: P) {
     {app.driver ? <div class="driver"><div><span>Driver</span><b>{app.driver}</b></div><button onClick={() => app.open('account')}>Account</button></div>
       : <><label class="field">Driver name<input value={app.saved.name} maxLength={20} placeholder="Driver" autocomplete="nickname" onInput={(e) => app.setName(e.currentTarget.value)} /></label>
         {app.accounts && <p class="hint"><button class="link" onClick={() => app.open('account')}>Sign in or create an account</button> to put your laps on the leaderboards.</p>}</>}
+    <RaceType app={app} />
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected={mode === 'create'} onClick={() => setMode('create')}>New lobby</button>
       <button role="tab" aria-selected={mode === 'join'} onClick={() => setMode('join')}>Join a friend</button>
@@ -90,8 +91,8 @@ function Home({ app }: P) {
       <TrackRow app={app} choice={app.saved.track} onPick={() => app.open('tracks')} />
       <Times app={app} track={app.saved.track} />
       <Outside outlook={app.saved} host set={(o) => app.setOutlook(o)} />
-      <div class="pair"><button onClick={() => void app.practice(false)}>Drive</button><button onClick={() => void app.practice(true)}>Drift</button></div>
-      <DriftGuide />
+      <button class="wide" onClick={() => void app.practice(app.mode === 'drift')}>Drive</button>
+      {app.mode === 'drift' && <DriftGuide />}
     </div>
   </>;
 }
@@ -113,6 +114,7 @@ const RACES: [Mode, string, string][] = [
   ['rally', 'Rally stage', `One run from start to finish against the clock. Drivers set off ${RALLY_GAP} seconds apart and cannot touch each other. On a circuit the stage is one lap.`],
   ['drift', 'Drift', 'Points for sliding, not for speed. Your best run counts and the highest score wins. Everyone drives at once and cannot touch each other. A run is one lap, or the whole stage on an open road.'],
 ];
+const RaceType = ({ app }: P) => <div class="pair" role="group" aria-label="Race type">{RACES.map(([m, name]) => <button type="button" key={m} aria-pressed={m === app.mode} onClick={() => app.setMode(m)}>{name}</button>)}</div>;
 const TIMES = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440];
 const duration = (m: number) => [m >= 60 && `${Math.floor(m / 60)} h`, m % 60 && `${m % 60} min`].filter(Boolean).join(' ');
 
@@ -156,7 +158,7 @@ function Lobby({ app }: P) {
     <h2>Race</h2>
     <TrackRow app={app} choice={l.settings.track} onPick={host ? () => app.open('tracks') : undefined} />
     <Times app={app} track={l.settings.track} />
-    {host ? <div class="pair" role="group" aria-label="Race type">{RACES.map(([m, name]) => <button key={m} aria-pressed={m === mode} onClick={() => app.setLobby({ mode: m })}>{name}</button>)}</div> : <b>{race[1]}</b>}
+    {host ? <RaceType app={app} /> : <b>{race[1]}</b>}
     <p class="hint">{race[2]}</p>
     {mode === 'drift' && <DriftGuide />}
     <div class="options">

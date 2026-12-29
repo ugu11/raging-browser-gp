@@ -73,6 +73,9 @@ export class Stage {
   private pmrem: THREE.PMREMGenerator;
   private mirror: THREE.WebGLRenderTarget | null = null;
   conditions!: Conditions;
+  private lamps: THREE.Object3D | null = null;
+  /** The part of the width, from the left, that something covers and need not be drawn. */
+  covered = 0;
   private post: PostChain | null = null;
   private postOn = true;
   /** What the governor may thin out. */
@@ -140,9 +143,13 @@ export class Stage {
     this.setQuality(quality);
   }
   /** Changes the light, the sky and the air. Nothing has to be compiled again for it. */
-  setOutlook(o: Outlook) {
-    const c = conditionsOf(o);
+  setOutlook(o: Outlook) { this.setConditions(conditionsOf(o)); }
+  /** `lamps` are reflected along with the sky. */
+  setConditions(c: Conditions, lamps: THREE.Object3D | null = null) {
     if (c === this.conditions) return;
+    this.lamps?.removeFromParent();
+    this.lamps = lamps;
+    if (lamps) this.dome.add(lamps);
     this.conditions = c;
     this.light();
     this.haze();
@@ -179,7 +186,13 @@ export class Stage {
   }
   /** Fits both shadow maps to where the sun stands. */
   private aim() {
-    const { reach, beyond } = PRESETS[this.quality], tall = squash(SUN);
+    const { beyond, shadows } = PRESETS[this.quality], { reach } = this, tall = squash(SUN), { shadow } = this.sun;
+    if (shadows) {
+      // In metres it is little more than a texel, so that shadows start right where things touch the ground.
+      const texel = (reach * 2) / shadows;
+      shadow.bias = (-1.6 * texel) / 510;
+      shadow.normalBias = 1.6 * texel;
+    }
     for (const [light, half, far] of [[this.sun, reach, 520], [this.distant, beyond, 1600]] as const) {
       const { camera } = light.shadow;
       Object.assign(camera, { left: -half, right: half, top: half * tall, bottom: -half * tall, near: 10, far });
@@ -190,6 +203,7 @@ export class Stage {
     // cannot, but comes from a little higher than it stands, or the road would get next to nothing of it.
     if (!reach) { this.sun.target.position.set(0, 0, 0); this.sun.position.copy(SUN.y > 0.5 ? this.sky.up : SUN).setY(Math.max(SUN.y, 0.36)); }
   }
+  private get reach() { return Math.min(PRESETS[this.quality].reach, this.conditions.reach ?? Infinity); }
   get limits(): TextureLimits {
     const p = PRESETS[this.quality];
     return { maxSize: p.texture, anisotropy: Math.min(p.anisotropy, this.renderer.capabilities.getMaxAnisotropy()), shading: p.shading };
@@ -218,10 +232,6 @@ export class Stage {
       s.mapSize.set(p.shadows, p.shadows);
       s.map?.dispose();
       s.map = null;
-      // In metres it is little more than a texel, so that shadows start right where things touch the ground.
-      const texel = (p.reach * 2) / p.shadows;
-      s.bias = (-1.6 * texel) / 510;
-      s.normalBias = 1.6 * texel;
     }
     wet.value.z = p.shading === 2 ? 1 : 0;
     this.aim();
@@ -286,7 +296,7 @@ export class Stage {
     }
     this.camera.updateProjectionMatrix();
     // The shadowed area lies mostly ahead of the camera, and moves in whole texels so that shadow edges do not crawl.
-    const { shadows, reach, beyond } = PRESETS[this.quality], tall = squash(SUN);
+    const { shadows, beyond } = PRESETS[this.quality], { reach } = this, tall = squash(SUN);
     if (shadows) {
       const at = this.sun.target.position;
       this.camera.getWorldDirection(this.ahead).setY(0);
@@ -309,7 +319,10 @@ export class Stage {
     const speed = dt > 0 ? this.lastEye.distanceTo(this.camera.position) / dt : 0;
     this.lastEye.copy(this.camera.position);
     if (speed < 160) this.rush += (THREE.MathUtils.smoothstep(speed, 28, 85) - this.rush) * Math.min(1, dt * 4);
-    if (this.post && this.postOn) this.post.render(this.renderer, this.scene, this.camera, this.calm.matches ? 0 : this.rush);
+    this.renderer.setScissorTest(this.covered > 0);
+    if (this.covered) this.renderer.setScissor(Math.floor(w * this.covered), 0, w, h);
+    if (this.post && this.postOn) this.post.render(this.renderer, this.scene, this.camera, this.calm.matches ? 0 : this.rush, this.covered);
     else this.renderer.render(this.scene, this.camera);
+    this.renderer.setScissorTest(false);
   }
 }

@@ -141,7 +141,7 @@ If two drivers have the same best run, the second best decides. After the first 
 
 To slide on tarmac, arrive at 80 to 110 km/h, steer in and hold the handbrake for about half a second. Then stay on the throttle and keep steering into the corner, with another tap of the handbrake when the car straightens. Power or lifting alone does not bring the tail out far enough. Sports and road cars with rear-wheel drive slide longest, front-wheel drive shortest.
 
-**Drift** under Practice alone lets you drive run after run against your own best on that track, which is kept in this browser.
+Pick **Drift** and press **Drive** under Practice alone to drive run after run against your own best on that track, which is kept in this browser.
 
 ### Track limits
 

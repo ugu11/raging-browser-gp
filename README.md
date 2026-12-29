@@ -139,6 +139,8 @@ Keep at least one wheel on the road or kerb. With all four off, the lap no longe
 
 Drivers can create an account with a name and a password. While they are signed in, their best valid lap on each track goes on its leaderboard, from practice and from races, along with the car they drove. Races with track limits switched off do not count. Every layout has its own board. Behind it is a board for each car, by the car's name, and the server keeps where the car went on a lap that sets a record. Driving without an account works as before.
 
+`/leaderboard` lists the record of every track, and can be narrowed to a track, a car or both. The address keeps the choice, so you can share it. It shows up to 200 tracks, in alphabetical order. The server remembers what it read and only reads again where a time changed; changes made by hand in the Firebase console show after an hour, or a restart.
+
 Accounts and times are kept in Firestore. To turn them on:
 
 1. In the [Firebase console](https://console.firebase.google.com) create a project. Analytics is not needed.
@@ -253,7 +255,8 @@ Environment variables for the server. `npm start` also reads them from a `.env` 
 - `src/ac`: Assetto Corsa file formats, mod import, and turning models into merged geometry plus a collision tree
 - `src/game`: car physics (fixed 120 Hz), lap tracking, cameras, HUD, sound, rendering with automatic resolution scaling. Each browser works out its own half of a crash between two cars, and rivals are drawn where they are predicted to be right now
 - `src/admin.tsx`, `server/catalog.ts`: the admin page and the cars and tracks it manages
-- `server/accounts.ts`, `server/firestore.ts`: accounts, leaderboards and the database behind them
+- `server/accounts.ts`, `server/records.ts`, `server/firestore.ts`: accounts, leaderboards and the database behind them
+- `src/leaderboard.tsx`: the page with the records of every track
 - `src/net`, `server`, `shared`: lobbies, 30 Hz car state relay, mod transfer
 - `src/builtin.ts`: generates the starter car and track as real KN5 mods
 

@@ -5,6 +5,7 @@ import { isBuiltin } from '../builtin.ts';
 import { clock } from '../game/hud.ts';
 import type { Quality } from '../game/stage.ts';
 import type { TouchMode } from '../game/touch.ts';
+import { recordsPage } from '../net/account.ts';
 import { Account, Leaderboard } from './account.tsx';
 import type { App } from './app.ts';
 import { Controllers } from './controllers.tsx';
@@ -33,7 +34,7 @@ export function Root({ app }: P) {
       <section class="panel">
         <h1>Raging<br />Browser GP</h1>
         {app.lobby ? <Lobby app={app} /> : <Home app={app} />}
-        <footer><button class="link" onClick={() => app.open('settings')}>Settings</button><Keys /></footer>
+        <footer><div class="row"><button class="link" onClick={() => app.open('settings')}>Settings</button>{app.accounts && <a class="link" href={recordsPage()} target="_blank">Track records</a>}</div><Keys /></footer>
       </section>
       <CarBar app={app} />
     </main>}

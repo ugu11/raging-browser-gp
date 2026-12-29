@@ -49,13 +49,13 @@ const server = createServer(async (req, res) => {
       }
     }
     if (api) return await content.handle(req, res, api[1]!);
-    if (/^\/api\/(accounts|times|ghost|admin\/drivers)(\/|$)/.test(url.pathname)) return await accounts.handle(req, res, url, addressOf(req), () => catalog.signedIn(req));
+    if (/^\/api\/(accounts|times|records|ghost|admin\/drivers)(\/|$)/.test(url.pathname)) return await accounts.handle(req, res, url, addressOf(req), () => catalog.signedIn(req));
     if (/^\/api\/(catalog|catalog-link|admin)(\/|$)/.test(url.pathname)) return await catalog.handle(req, res, url.pathname, addressOf(req));
     if (url.pathname === '/api/health') return void res.end('ok');
     if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405).end();
     let path = resolve(join(root, decodeURIComponent(url.pathname)));
     if (path === root) path = join(root, 'index.html');
-    if (path === join(root, 'admin')) path = join(root, 'admin.html');
+    for (const page of ['admin', 'leaderboard']) if (path === join(root, page)) path = join(root, `${page}.html`);
     const info = path.startsWith(root + sep) ? await stat(path).catch(() => null) : null;
     if (!info?.isFile()) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');
     const ext = extname(path), hashed = path.includes(`${sep}assets${sep}`);

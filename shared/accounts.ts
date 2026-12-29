@@ -15,6 +15,11 @@ export interface SignedIn { name: string; token: string }
 /** Lap times travel and are stored in whole milliseconds. */
 export interface BoardRow { name: string; time: number; car: string; at: number }
 export interface Board { rows: BoardRow[]; /** drivers with a time */ total: number; mine: { rank: number; time: number } | null }
+/** `cars` are places in the list of cars that comes along. */
+export interface TrackRecord { track: string; layout: string; name: string; best: BoardRow; drivers: number; cars: number[] }
+/** `more` when there are tracks beyond those listed. */
+export interface Records { tracks: TrackRecord[]; cars: string[]; more: boolean }
+export type CarRecord = Pick<TrackRecord, 'track' | 'layout' | 'name' | 'best'>;
 /** `lap` is where the car went, see `lap.ts`. It is only kept where the time is a record. */
 export interface NewTime { track: TrackChoice; time: number; car: string; carKey?: string; lap?: string }
 /** The lap behind a record. */

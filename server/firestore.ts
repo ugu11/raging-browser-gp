@@ -94,7 +94,7 @@ export class Firestore {
     }
   }
   private name(path: string) { return `${this.docs}/${path}`; }
-  private url(path: string) { return `${this.docs}/${path.split('/').map(encodeURIComponent).join('/')}`; }
+  private url(path: string) { return !path ? this.docs : `${this.docs}/${path.split('/').map(encodeURIComponent).join('/')}`; }
 
   async get(path: string): Promise<Doc | null> {
     const d = await this.call('GET', this.url(path));
@@ -107,7 +107,7 @@ export class Firestore {
       ...(unless !== undefined && { currentDocument: unless === false ? { exists: false } : { updateTime: unless } }),
     })) });
   }
-  /** The documents of a collection with the smallest `field`. */
+  /** The documents of a collection with the smallest `field`; those without it are left out. An empty parent is the root. */
   async lowest(parent: string, collection: string, field: string, limit: number): Promise<Fields[]> {
     const rows = await this.call('POST', `${this.url(parent)}:runQuery`, { structuredQuery: { from: [{ collectionId: collection }], orderBy: [{ field: { fieldPath: field }, direction: 'ASCENDING' }], limit } });
     return (rows as { document?: { fields: Record<string, unknown> } }[]).filter((r) => r.document).map((r) => unpackAll(r.document!.fields));

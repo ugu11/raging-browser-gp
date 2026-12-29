@@ -20,7 +20,7 @@ function libarchive(): Plugin {
 
 export default defineConfig({
   plugins: [libarchive()],
-  build: { target: 'es2022', chunkSizeWarningLimit: 1500, rolldownOptions: { input: ['index.html', 'admin.html'] } },
+  build: { target: 'es2022', chunkSizeWarningLimit: 1500, rolldownOptions: { input: ['index.html', 'admin.html', 'leaderboard.html'] } },
   server: {
     host: true,
     proxy: { '/api': 'http://localhost:8080', '/ws': { target: 'ws://localhost:8080', ws: true } },

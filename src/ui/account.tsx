@@ -59,17 +59,26 @@ function Mine({ app }: { app: App }) {
   </>;
 }
 
-export function Leaderboard({ app, track }: { app: App; track: TrackChoice }) {
+/** Free hosts sleep, and the first request wakes them. */
+export function Waiting() {
+  const [long, setLong] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setLong(true), 4000); return () => clearTimeout(t); }, []);
+  return <p class="hint" role="status">{long ? 'The server is waking up. This can take a minute…' : 'Loading times…'}</p>;
+}
+
+/** Without `app` it is on the page of its own, which has no way to sign in. */
+export function Leaderboard({ app, track, car }: { app?: App; track: Pick<TrackChoice, 'key' | 'layout'>; car?: string }) {
   const [board, setBoard] = useState<Board | null>(null), [error, setError] = useState(''), [tries, setTries] = useState(0);
-  useEffect(() => { let on = true; setError(''); account.board(track).then((b) => on && setBoard(b), (e: Error) => on && setError(e.message)); return () => { on = false; }; }, [track.key, track.layout, tries]);
+  useEffect(() => { let on = true; setError(''); setBoard(null); account.board(track, car).then((b) => on && setBoard(b), (e: Error) => on && setError(e.message)); return () => { on = false; }; }, [track.key, track.layout, car, tries]);
   const mine = board?.mine, me = account.me?.name, row = (rank: number, name: string, time: number, car: string, at?: number) => <li key={name} class={name === me ? 'me' : ''}>
     <i>{rank}</i><div><b>{name}</b><span>{car}</span></div><div class="times"><b>{clock(time / 1000)}</b>{at && <span>{new Date(at).toLocaleDateString()}</span>}</div></li>;
   return <>
-    {error ? <p class="problem" role="alert">{error} <button class="link" onClick={() => setTries(tries + 1)}>Try again</button></p> : !board ? <p class="hint">Loading times…</p>
-      : !board.rows.length ? <p class="hint">Nobody has set a time here yet.</p>
+    {error ? <p class="problem" role="alert">{error} <button class="link" onClick={() => setTries(tries + 1)}>Try again</button></p> : !board ? <Waiting />
+      : !board.rows.length ? <p class="hint">Nobody has set a time here {car && 'with this car '}yet.</p>
       : <ol class="results">{board.rows.map((r) => row(1 + board.rows.findIndex((x) => x.time === r.time), r.name, r.time, r.car, r.at))}
         {mine && !board.rows.some((r) => r.name === me) && row(mine.rank, me!, mine.time, 'Your best lap')}</ol>}
     {board && board.total > BOARD_ROWS && <p class="hint">The best {BOARD_ROWS} of {board.total} drivers.</p>}
-    {!me && <p class="hint">Only signed-in drivers are listed. <button class="link" onClick={() => app.open('account')}>Sign in or create an account</button></p>}
+    {app && <a class="link times-link" href={account.recordsPage()} target="_blank">Records of every track</a>}
+    {app && !me && <p class="hint">Only signed-in drivers are listed. <button class="link" onClick={() => app.open('account')}>Sign in or create an account</button></p>}
   </>;
 }

@@ -1,4 +1,4 @@
-import type { Board, Ghost, NewTime, SignedIn, TimeSaved } from '../../shared/accounts.ts';
+import type { Board, CarRecord, Ghost, NewTime, Records, SignedIn, TimeSaved } from '../../shared/accounts.ts';
 import type { TrackChoice } from '../../shared/protocol.ts';
 import { apiBase } from './server.ts';
 
@@ -33,9 +33,14 @@ export async function signIn(name: string, password: string) { set(await call<Si
 export async function signOut() { const gone = call('DELETE', 'accounts/session'); set(null); await gone.catch(() => {}); }
 export async function changePassword(password: string, next: string) { set(await call<SignedIn>('PATCH', 'accounts/me', { password, next })); }
 export async function close(password: string) { await call('DELETE', 'accounts/me', { password }); set(null); }
-const placeOf = (t: TrackChoice, car?: string) => new URLSearchParams({ track: t.key, layout: t.layout, ...(car !== undefined && { car }) });
+const placeOf = (t: Pick<TrackChoice, 'key' | 'layout'>, car?: string) => new URLSearchParams({ track: t.key, layout: t.layout, ...(car !== undefined && { car }) });
 /** The best laps on a track, or only those driven with one car. */
-export const board = (t: TrackChoice, car?: string) => call<Board>('GET', `times?${placeOf(t, car)}`);
+export const board = (t: Pick<TrackChoice, 'key' | 'layout'>, car?: string) => call<Board>('GET', `times?${placeOf(t, car)}`);
+/** The record of every track, or null when the server keeps no times. */
+export const records = async () => ((await call<{ enabled: boolean }>('GET', 'accounts')).enabled ? call<Records>('GET', 'records') : null);
+export const carRecords = async (car: string) => (await call<{ records: CarRecord[] }>('GET', `records?${new URLSearchParams({ car })}`)).records;
+/** Where the leaderboard page shows a track, a car or both. */
+export const recordsPage = (t?: { key: string; layout: string } | null, car = '') => { const q = new URLSearchParams({ ...(t && { track: t.key, ...(t.layout && { layout: t.layout }) }), ...(car && { car }) }).toString(); return `/leaderboard${q && `?${q}`}`; };
 /** The lap behind the record, or null where none was kept. */
 export const ghost = async (t: TrackChoice, car?: string) => (await call<{ ghost: Ghost | null }>('GET', `ghost?${placeOf(t, car)}`)).ghost;
 

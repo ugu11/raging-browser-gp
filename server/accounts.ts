@@ -5,6 +5,7 @@ import { isLap, LAP_TEXT } from '../shared/lap.ts';
 import { Conflict, type Doc, type Fields, type Firestore, type Write } from './firestore.ts';
 import { clean, readJson } from './json.ts';
 import { HASH } from './receive.ts';
+import { Records } from './records.ts';
 
 /*
  * accounts/{lower-case name}: name, password (scrypt), createdAt, sessions { token hash: expiry }, best { board: ms }
@@ -18,12 +19,14 @@ const CAR = 'car-';
 const SESSION_MS = 60 * 86400_000, MAX_SESSIONS = 10, MAX_BOARDS = 4000, FRESH_MS = 20_000;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const keyOf = (name: string) => name.toLowerCase();
-const boardOf = (track: string, layout: string) => sha(`${track}|${layout}`).slice(0, 40);
-const accountPath = (key: string) => `accounts/${key}`, boardPath = (board: string) => `${board.startsWith(CAR) ? 'carboards' : 'boards'}/${board}`;
+export const boardOf = (track: string, layout: string) => sha(`${track}|${layout}`).slice(0, 40);
+const accountPath = (key: string) => `accounts/${key}`;
+export const boardPath = (board: string) => `${board.startsWith(CAR) ? 'carboards' : 'boards'}/${board}`;
 const timePath = (board: string, key: string) => `${boardPath(board)}/times/${key}`, ghostPath = (board: string, key: string) => `${boardPath(board)}/ghosts/${key}`;
 /** Cars go by name, which is what the times from before there were boards for cars have, and what stays when a mod is imported again. */
-const carBoardOf = (track: string, layout: string, car: string) => CAR + sha(`${track}|${layout}|${car.toLowerCase()}`).slice(0, 40);
+export const carBoardOf = (track: string, layout: string, car: string) => CAR + sha(`${track}|${layout}|${car.toLowerCase()}`).slice(0, 40);
 const carName = (v: unknown) => clean(v, 80) || 'Unknown car';
+export const bestTimes = async (db: Firestore, board: string, limit: number): Promise<BoardRow[]> => (await db.lowest(boardPath(board), 'times', 'time', limit)).map((r) => ({ name: String(r.name), time: Number(r.time), car: String(r.car), at: Number(r.at) }));
 
 /** A refusal that is meant for the person at the other end. */
 class Refused extends Error { code: number; constructor(code: number, message: string) { super(message); this.code = code; } }
@@ -67,7 +70,8 @@ export class Accounts {
   private signUps = new Limiter(10, 3600_000);
   private requests = new Limiter(240, 60_000);
   private boards = new Map<string, { at: number; rows: BoardRow[]; total: number }>();
-  constructor(db: Firestore | undefined) { this.db = db; }
+  private records: Records | undefined;
+  constructor(db: Firestore | undefined) { this.db = db; this.records = db && new Records(db); }
   get enabled() { return !!this.db; }
 
   async handle(req: IncomingMessage, res: ServerResponse, url: URL, ip: string, isAdmin: () => boolean) {
@@ -90,6 +94,10 @@ export class Accounts {
         case 'PATCH accounts/me': return reply(200, await this.changePassword(req, ip));
         case 'DELETE accounts/me': return reply(200, await this.close(req, ip));
         case 'GET times': return reply(200, await this.board(req, url));
+        case 'GET records': {
+          const car = url.searchParams.get('car');
+          return reply(200, car === null ? await this.records!.all() : { records: await this.records!.of(carName(car)) });
+        }
         case 'GET ghost': return reply(200, { ghost: await this.ghost(url) });
         case 'POST times': return reply(200, await this.addTime(req));
       }
@@ -199,6 +207,7 @@ export class Accounts {
         return { also: list.flatMap((b) => [timePath, ghostPath].map((path) => ({ path: path(b, key), data: null }))), result: list, skip: !list.length };
       });
       for (const b of some) this.boards.delete(b);
+      this.records!.removed(some);
       if (!some.length) return;
     }
   }
@@ -216,9 +225,8 @@ export class Accounts {
   private async rows({ id, all, car }: Place): Promise<{ at: number; rows: BoardRow[]; total: number }> {
     const known = this.boards.get(id);
     if (known && Date.now() - known.at < FRESH_MS) return known;
-    const read = async () => (await this.db!.lowest(boardPath(id), 'times', 'time', BOARD_ROWS)).map((r) => ({ name: String(r.name), time: Number(r.time), car: String(r.car), at: Number(r.at) }));
     // Times from before cars had boards of their own are only on the one for everybody.
-    const [own, everybody] = await Promise.all([read(), all ? this.rows({ id: all }) : null]);
+    const [own, everybody] = await Promise.all([bestTimes(this.db!, id, BOARD_ROWS), all ? this.rows({ id: all }) : null]);
     const older = (everybody?.rows ?? []).filter((r) => r.car.toLowerCase() === car!.toLowerCase() && !own.some((o) => o.name === r.name && o.time <= r.time));
     const rows = [...own.filter((o) => !older.some((r) => r.name === o.name)), ...older].sort((a, b) => a.time - b.time).slice(0, BOARD_ROWS);
     const fresh = { at: Date.now(), rows, total: rows.length < BOARD_ROWS ? rows.length : Math.max(rows.length, await this.db!.count(boardPath(id), 'times')) };
@@ -264,7 +272,7 @@ export class Accounts {
         ...(records[places.indexOf(p)] ? [{ path: ghostPath(p.id, key), data: { time, carKey, lap } }] : []),
       ]) };
     });
-    if (saved.some((s) => s.improved)) for (const p of places) this.boards.delete(p.id);
+    if (saved.some((s) => s.improved)) { for (const p of places) this.boards.delete(p.id); this.records!.saved(track, car); }
     const [all, withCar] = await Promise.all(saved.map(async (s, i) => ({ ...s, rank: await this.rank(places[i]!, s.time) })));
     return { ...all!, car: withCar! };
   }

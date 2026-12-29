@@ -26,7 +26,9 @@ export function fakeFirestore() {
     const number = (d: { fields: Record<string, any> }, f: string) => Number(d.fields[f].integerValue), f = s.where?.fieldFilter;
     if (f) found = found.filter((d) => number(d, f.field.fieldPath) < Number(f.value.integerValue));
     if (kind === 'runAggregationQuery') return reply(200, [{ result: { aggregateFields: { n: { integerValue: String(found.length) } } } }]);
-    const by = s.orderBy[0].field.fieldPath;
-    reply(200, found.sort((a, b) => number(a, by) - number(b, by)).slice(0, s.limit).map((document) => ({ document })));
+    // As in the real thing, documents without the field are not in its order at all.
+    const by = s.orderBy[0].field.fieldPath, word = (d: { fields: Record<string, any> }) => d.fields[by].stringValue as string | undefined;
+    found = found.filter((d) => d.fields[by]);
+    reply(200, found.sort((a, b) => (word(a) !== undefined ? (word(a)! < word(b)! ? -1 : 1) : number(a, by) - number(b, by))).slice(0, s.limit).map((document) => ({ document })));
   });
 }

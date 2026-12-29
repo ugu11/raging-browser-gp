@@ -222,3 +222,18 @@ body.admin { overflow: auto; background: var(--paper); }
 .editor { flex: 1 0 100%; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px 16px; background: #fff; border-radius: 4px; padding: 16px 18px; }
 .editor .span { grid-column: 1 / -1; }
 .editor ::placeholder { color: #727b80; }
+
+.records { width: min(820px, calc(100vw - 32px)); }
+.filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 16px; }
+.filters .field { flex: 1 1 240px; min-width: 0; }
+a.link { font-weight: 600; }
+.records section { display: grid; gap: 10px; }
+.records h2 { font-size: 26px; overflow-wrap: anywhere; }
+.records h2:focus { outline: none; }
+.tracks li { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) auto; gap: 0 20px; }
+.tracks a { font-weight: 700; overflow-wrap: anywhere; justify-self: start; }
+@media (max-width: 600px) {
+  .tracks li { grid-template: "where times" auto "who times" auto / minmax(0, 1fr) auto; gap: 2px 14px; }
+  .tracks .where { grid-area: where; } .tracks .who { grid-area: who; } .tracks .times { grid-area: times; align-self: start; }
+  .tracks .where span { display: none; }
+}

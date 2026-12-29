@@ -158,3 +158,17 @@ describe('rubber on the racing line', () => {
     for (let i = 0; i < line.count; i++) { expect(Math.abs(line.getX(i))).toBeLessThan(13.1); expect(line.getZ(i)).toBeGreaterThan(0); expect(Math.abs(line.getW(i))).toBeLessThan(1); }
   });
 });
+
+describe('layered ground', () => {
+  const colour = async (props: Record<string, number>) => {
+    const m = { name: 'grass', shader: 'ksMultilayer_fresnel_nm', blend: 0, alphaTested: false, props, samplers: { txDiffuse: 'grass.dds', txMask: 'mask.dds', txDetailR: 'grain.dds' } };
+    const files: Record<string, [number, number, number, number]> = { 'grass.dds': [90, 110, 50, 255], 'mask.dds': [255, 0, 0, 0], 'grain.dds': [70, 70, 70, 255] };
+    const made = await buildMaterial({ materials: [m] } as unknown as Kn5, 0, new TextureBank(async (n) => dds(16, () => files[n]!), gpu, { maxSize: 64, anisotropy: 1, shading: 2 }), 'track', false);
+    return (made.userData.turf as Turf).at(0, 0, new THREE.Color()).g;
+  };
+  it('with dark detail is as bright as the light it asks for', async () => {
+    const usual = await colour({ ksAmbient: 0.4, ksDiffuse: 0.4 }), dark = await colour({ ksAmbient: 1.5, ksDiffuse: 0.5 });
+    expect(dark / usual).toBeGreaterThan(4);
+    expect(await colour({ ksAmbient: 9, ksDiffuse: 9 }) / dark).toBeLessThan(2); // within reason
+  });
+});

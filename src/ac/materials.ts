@@ -228,7 +228,9 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
   const shading = bank.limits.shading ?? 0;
   const [map, ...found] = await Promise.all([bank.get(s.txDiffuse), ...reliefOf(src, use, shading).map((l) => bank.relief(l.name).then((r) => r && { ...l, ...r }))]);
   const relief = found.filter((l) => l !== null);
-  const level = THREE.MathUtils.clamp(((p.ksAmbient ?? 0.4) + (p.ksDiffuse ?? 0.4)) * 1.15, 0.45, 1.15);
+  const level = THREE.MathUtils.clamp(((p.ksAmbient ?? 0.4) + (p.ksDiffuse ?? 0.4)) * 1.15, 0.75, 1.15);
+  // Mods with dark detail pictures ask for more light to make up for it. In Assetto Corsa that counts before colours turn into light, so it does here.
+  const magic = (p.magicMult ?? 1) * THREE.MathUtils.clamp(((p.ksAmbient ?? 0.4) + (p.ksDiffuse ?? 0.4)) / 0.9, 1, 2.5);
   const common = {
     name: src.name, map, color: new THREE.Color().setScalar(map ? level : 0.5 * level),
     alphaTest: cutout ? 0.4 : 0, transparent: blend, depthWrite: !blend,
@@ -262,7 +264,7 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
     const [mask, ...layers] = await Promise.all([bank.get(s.txMask, true), ...names.map((n) => bank.get(s[`txDetail${n}`], true))]);
     const on = names.filter((_, i) => layers[i]);
     if (mask && on.length) {
-      const uniforms: Record<string, unknown> = { txMask: mask, magicMult: p.magicMult ?? 1 };
+      const uniforms: Record<string, unknown> = { txMask: mask, magicMult: magic };
       names.forEach((n, i) => { if (layers[i]) { uniforms[`txDetail${n}`] = layers[i]; uniforms[`mult${n}`] = p[`mult${n}`] ?? 1; } });
       const swz = { R: 'r', G: 'g', B: 'b', A: 'a' };
       patch(mat, uniforms,
@@ -300,7 +302,7 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
   mat.userData.paved = kind === 'paved';
   if (kind === 'grass') {
     const names = layered && /multilayer/i.test(src.shader) ? layersOf(src) : [], [mask = null, ...layers] = await Promise.all((names.length ? [s.txMask, ...names] : []).map((n) => bank.glance(n)));
-    mat.userData.turf = new Turf(look, map, level, mask, layers, p.magicMult ?? 1);
+    mat.userData.turf = new Turf(look, map, level, mask, layers, magic);
   }
   return mat;
 }

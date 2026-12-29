@@ -36,7 +36,7 @@ const LOOK = `uniform highp sampler2DArray skyMap; uniform vec4 skyGrid;
     // A wall hides half of the sky from the ground at its foot, but not from itself.
     // And light that bounces off the ground reaches into every corner, more of it on what stands up.
     float level = smoothstep(0.2, 0.8, n.y);
-    v = mix(0.42 + 0.58 * min(1.0, v * 1.25), 0.32 + 0.68 * v * v, level);
+    v = mix(0.66 + 0.34 * min(1.0, v * 1.25), 0.55 + 0.45 * v * v, level);
     return mix(1.0, v, a.z / 255.0);
   }`;
 

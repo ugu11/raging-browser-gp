@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { gpuSupport, type GpuSupport, type TextureLimits } from '../ac/materials.ts';
+import { wind } from '../ac/foliage.ts';
 import { PostChain } from './post.ts';
 import { CarView } from './view.ts';
 
@@ -191,6 +192,7 @@ export class Stage {
       this.sun.position.copy(at).addScaledVector(SUN, 260);
     }
     this.sky.material.uniforms.time!.value += dt;
+    if (this.calm.matches) wind.value.y = 0; else wind.value.set(wind.value.x + dt, 1);
     // Camera speed, ignoring jumps such as a reset to the track.
     const speed = dt > 0 ? this.lastEye.distanceTo(this.camera.position) / dt : 0;
     this.lastEye.copy(this.camera.position);

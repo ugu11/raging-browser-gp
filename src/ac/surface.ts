@@ -7,10 +7,14 @@ const KERB = /kerb|curb|rumble/i, METAL = /metal|steel|armco|guard_?rail|alumin|
 /** Upright things a driver passes closely. With the road and kerbs they are what relief shows on most. */
 const NEAR = /wall|barrier|armco|guard_?rail|build|brick|concrete|tunnel|bridge|house|pit/i;
 const PLANT = /tree|grass/i;
+const LEAF = /tree|leaf|leaves|foliage|bush|hedge|shrub|pine|conifer|birch|\boak|palm|forest|wood|plant|grass|baum|wald|arbre|albero/i, WIRE = /fence|wire|\bnet|mesh|grid|rail|sign|people|crowd|zaun|gate/i;
 const LAWN = /grass|gras\b|gras_|turf|lawn|meadow|rasen|wiese|herbe|hierba|erba|prato/i, LOOSE = /sand|gravel|dirt|mud|soil|earth|kies|ghiaia/i, FINE = /sand/i;
 
 const clamp = (v: number, lo: number, hi: number) => (v > lo ? Math.min(v, hi) : lo); // NaN gives lo
 const nameOf = (m: Kn5Material) => `${m.name} ${m.samplers.txDiffuse ?? ''}`;
+
+/** Whether a cut-out picture is of something with leaves. */
+export const leafy = (m: Kn5Material) => PLANT.test(m.shader) || (LEAF.test(nameOf(m)) && !WIRE.test(nameOf(m)));
 
 export type Ground = 'grass' | 'loose' | 'paved';
 /** Whether a colour (linear, 0..1) can be grass, green or gone dry. Tells grass from the roads and roofs on one big aerial picture. */

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { parseAiLine } from './ailine.ts';
 import { Collider, type Surface } from './collider.ts';
+import { puff } from './foliage.ts';
 import { resolveLayout } from './import.ts';
 import { parseKn5, type Kn5, type Kn5Mesh, type Kn5Node } from './kn5.ts';
 import { buildMaterial, isHiddenMaterial, TextureBank, type GpuSupport, type TextureLimits } from './materials.ts';
@@ -134,6 +135,7 @@ export async function loadTrack(pack: Pack, layout: string, gpu: GpuSupport, lim
     let mat = materials.get(key);
     if (!mat) materials.set(key, (mat = buildMaterial(files[b.kn5]!, b.material, banks[b.kn5]!, 'track', b.transparent, driven.has(`${b.kn5}|${b.material}`))));
     const mesh = new THREE.Mesh(b.batch.build(), await mat);
+    if (mesh.material.userData.leaf) puff(mesh.geometry);
     mesh.castShadow = b.cast && !mesh.material.transparent;
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;

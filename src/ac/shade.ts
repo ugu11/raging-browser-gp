@@ -18,7 +18,8 @@ blank.needsUpdate = true;
 export const sky = { map: { value: blank }, grid: { value: new THREE.Vector4() } };
 export const noSky = () => { sky.map.value = blank; sky.grid.value.set(0, 0, 0, 0); };
 
-const LOOK = `uniform highp sampler2DArray skyMap; uniform vec4 skyGrid;
+/** What shaders need to ask the map. */
+export const LOOK = `uniform highp sampler2DArray skyMap; uniform vec4 skyGrid;
   // What the map says about a place, with the height of the ground in alpha. Returns how much it counts there, 0 if nothing is known.
   float skyAt(vec2 at, out vec4 t) {
     t = vec4(1.0, 1.0, 0.0, 0.0);

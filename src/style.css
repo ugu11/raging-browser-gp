@@ -70,6 +70,8 @@ kbd { font: inherit; font-weight: 600; color: var(--ink); }
 .drivers em { font-style: normal; color: var(--soft); font-size: 16px; }
 .drivers .ok { color: var(--green); font-weight: 600; }
 .options { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; }
+.outside { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 14px; }
+.outside button { flex: 1; padding: 6px 8px; }
 .options > b { text-align: right; }
 .stepper { display: flex; align-items: center; gap: 4px; }
 .stepper b { min-width: 34px; text-align: center; }

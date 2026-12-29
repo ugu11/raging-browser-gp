@@ -185,5 +185,6 @@ export const groundShader = (kind: Ground, much: GroundAmount) => (shader: THREE
     .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + gGloss * gFlat, 0.3, 1.0);\nroughnessFactor = mix(roughnessFactor, 0.13, gSmooth * gFlat);')
     .replace('reflectedLight.indirectSpecular *= skySeen;', (all) => (paved ? `${MIRRORED}\n${all}` : all))
     // After any normal map, whose own bumps stay.
-    .replace(/#include <lights_(physical|lambert)_fragment>/, (all) => `normal = normalize(mix(normal, nonPerturbedNormal, gPool) - mat3(viewMatrix) * vec3(gLean.x, 0.0, gLean.y));\n${all}`);
+    .replace(/#include <lights_(physical|lambert)_fragment>/, (all) => `normal = mix(normal, nonPerturbedNormal, gPool);
+normal = normalize(normal - mat3(viewMatrix) * vec3(gLean.x, 0.0, gLean.y));\n${all}`);
 };

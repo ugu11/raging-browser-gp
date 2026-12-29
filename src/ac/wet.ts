@@ -17,10 +17,15 @@ export function wetShader(shader: Shader) {
       float soaked = 0.0;
       if (wet.x > 0.0) {
         vec3 up = (vec4(normalize(vNormal), 0.0) * viewMatrix).xyz;
-        soaked = wet.x * rainedOn(cameraPosition - (vec4(vViewPosition, 0.0) * viewMatrix).xyz, up) * (0.45 + 0.55 * smoothstep(0.2, 0.8, up.y));
-        diffuseColor.rgb *= 1.0 - 0.36 * soaked;
+        soaked = wet.x * rainedOn(cameraPosition - (vec4(vViewPosition, 0.0) * viewMatrix).xyz, up) * (0.72 + 0.28 * smoothstep(0.2, 0.8, up.y));
+        diffuseColor.rgb *= 1.0 - 0.55 * soaked;
       }`)
-    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.38), soaked);');
+    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.34), soaked);')
+    // Materials without reflections get at least the pale sheen that water has at low angles.
+    .replace('#include <opaque_fragment>', `#if defined(USE_FOG) && !defined(STANDARD) && !defined(USE_ALPHATEST)
+      { float low = 1.0 - saturate(dot(normal, normalize(vViewPosition))); outgoingLight += fogColor * soaked * skyOpen * (0.03 + 0.42 * low * low * low * low); }
+      #endif
+      #include <opaque_fragment>`);
 }
 
 /**
@@ -34,7 +39,9 @@ export const WET_ROAD = `if (wet.x > 0.0) {
       float gLevel = (gBroad.g - 0.5) * 0.8 + (gMid.r - 0.5) * 0.55 + clamp(vLow * 3.0, -0.25, 0.25) + 0.12 * gOn * (1.0 - smoothstep(0.3, 2.2, vLine.w)) - 0.45 * gDry;
       gPool = gWet * smoothstep(0.13, 0.2, gLevel) * smoothstep(0.985, 0.998, vGround.z);
       float gFilm = gWet * (0.75 + 0.25 * smoothstep(-0.15, 0.13, gLevel)) * (1.0 - 0.35 * gDry);
-      diffuseColor.rgb *= 1.0 - 0.5 * gFilm - 0.12 * gPool;
+      diffuseColor.rgb *= 1.0 - 0.64 * gFilm - 0.08 * gPool;
+      // Dust and tar brown go with the dry look.
+      diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)) * vec3(0.96, 1.0, 1.06), 0.6 * gFilm);
       gSmooth = mix(0.62 * gFilm, 1.0, gPool);
       gLean *= 1.0 - 0.5 * gFilm;
       gLean = mix(gLean, (texture2D(gPatches, gAt * 0.9 + wet.y * vec2(0.11, 0.07)).ba - 0.5) * 0.05, gPool);
@@ -44,7 +51,8 @@ export const WET_ROAD = `if (wet.x > 0.0) {
 export const MIRRORED = `if (gWet > 0.0) {
         vec3 gAtNow = cameraPosition - (vec4(vViewPosition, 0.0) * viewMatrix).xyz, gRay = (vec4(reflect(-normalize(vViewPosition), normal), 0.0) * viewMatrix).xyz;
         float gFree = wet.z > 0.0 ? skyAlong(gAtNow, normalize(vec3(gRay.x, max(gRay.y, 0.02), gRay.z))) : skyOpen;
-        skySeen = mix(skyOpen, gFree, gWet);
+        // Between the pools every chip of stone hides some of the sky from the next.
+        skySeen = mix(skyOpen, gFree, gWet) * (1.0 - 0.45 * gWet * (1.0 - gPool));
       }`;
 
 /** Kinds of ground that Low, which has no shader edits, can still darken by its colour. */

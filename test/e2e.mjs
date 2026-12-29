@@ -66,12 +66,26 @@ try {
   await limits(false);
   await a.getByRole('switch', { name: 'Track limits' }).click();
   await limits(true);
+  // The host chooses the weather for both, whatever the other had picked.
+  await button(a, 'Sunset').click();
+  await button(a, 'Rain').click();
+  await b.waitForFunction(() => app.lobby.settings.time === 'sunset' && app.lobby.settings.weather === 'rain');
+  assert.equal(await button(b, 'Rain').count(), 0);
+  await b.locator('.options b', { hasText: /^Rain$/ }).waitFor();
+  await b.screenshot({ path: `${out}/lobby-guest.png` });
   await button(b, 'Ready').click();
   console.log('second player joined with the password and received both mods');
   await a.screenshot({ path: `${out}/lobby.png` });
   await button(a, 'Start race').click();
   await Promise.all([a, b].map((p) => p.waitForFunction(() => app.session?.started, null, { polling: 100 })));
 
+  // Each has a wet evening on track, and dry figures for grip.
+  const outside = () => Promise.all([a, b].map((p) => p.evaluate(() => { const { rain, wet, disc, sunColour } = app.stage.conditions; return { rain, wet, disc, sunColour, falling: app.session.rain.mesh.visible, grip: app.session.car.under.map((s) => s?.grip) }; })));
+  const [ours, theirs] = await outside();
+  assert.deepEqual(theirs, ours);
+  assert.deepEqual([ours.rain, ours.wet, ours.falling], [1, 1, true]);
+  assert.deepEqual(await a.evaluate(() => [JSON.parse(localStorage.rbgp).time, JSON.parse(localStorage.rbgp).weather]), ['sunset', 'rain']);
+  console.log('both race in the rain the host chose');
   assert.equal(await b.evaluate(() => [...app.session.remotes.values()][0].view.model.specs.mass), 1150);
   await Promise.all([a.keyboard.down('ArrowUp'), b.keyboard.down('ArrowUp')]);
   await a.waitForTimeout(3500);
@@ -86,6 +100,7 @@ try {
   await b.evaluate(() => app.net.ws.close());
   await b.getByText('Reconnecting').waitFor();
   await b.waitForFunction(() => !app.reconnecting && app.self?.connected);
+  assert.equal((await outside())[1].rain, 1);
   console.log('reconnected mid-race');
 
   // Move both cars along the line instead of waiting out a slow software-rendered lap.
@@ -109,6 +124,7 @@ try {
   assert.equal(await a.getByText('No valid lap').count(), 1);
   await button(a, 'Back to lobby').click();
   await b.getByText('Lobby code').waitFor();
+  assert.equal(await b.evaluate(() => app.stage.conditions.wet), 0);
   console.log('results shown, back in the lobby');
   assert.deepEqual(errors, []);
   console.log('PASS');

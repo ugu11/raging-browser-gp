@@ -1,9 +1,10 @@
-import type { CarChoice, LobbyState, TrackChoice } from '../../shared/protocol.ts';
+import { outlookOf, type CarChoice, type LobbyState, type Outlook, type TrackChoice } from '../../shared/protocol.ts';
 import { fromDrop, fromFileList, openArchive, type SourceFile } from '../ac/archive.ts';
 import { loadCar, type CarModel } from '../ac/car.ts';
 import { importMods } from '../ac/import.ts';
 import { Skylight } from '../ac/skylight.ts';
 import { breathe, loadTrack, type Track } from '../ac/track.ts';
+import { dress } from '../ac/wet.ts';
 import { BUILTIN_CAR, BUILTIN_TRACK } from '../builtin.ts';
 import { nameOf, type Wheel } from '../game/devices.ts';
 import { layRubber, layWater } from '../game/rubber.ts';
@@ -18,13 +19,13 @@ import { NetClient } from '../net/client.ts';
 import { ContentSync } from '../net/content.ts';
 import { Showroom } from './showroom.ts';
 
-interface Saved { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; grass: boolean; wheel: Wheel | null; wheelRange: number; touch: TouchMode; joystick: 'left' | 'right' }
+interface Saved extends Outlook { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; grass: boolean; wheel: Wheel | null; wheelRange: number; touch: TouchMode; joystick: 'left' | 'right' }
 const DEFAULTS: Saved = {
   name: '', car: { key: BUILTIN_CAR, name: 'Starter GT', skin: 'Signal' }, track: { key: BUILTIN_TRACK, layout: '', name: 'Starter Raceway' },
-  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1, racingLine: true, grass: true, wheel: null, wheelRange: 0.4, touch: 'auto', joystick: 'left',
+  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1, racingLine: true, grass: true, wheel: null, wheelRange: 0.4, touch: 'auto', joystick: 'left', ...outlookOf(null),
 };
 const STORE = 'rbgp';
-const load = (): Saved => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) ?? '{}') }; } catch { return DEFAULTS; } };
+export const load = (): Saved => { try { const s = JSON.parse(localStorage.getItem(STORE) ?? '{}'); return { ...DEFAULTS, ...s, ...outlookOf(s) }; } catch { return DEFAULTS; } };
 
 export type Dialog = 'cars' | 'tracks' | 'settings' | 'controllers' | 'menu' | 'account' | 'board' | null;
 
@@ -159,6 +160,8 @@ export class App {
     if (this.session) this.say('Texture detail changes from the next race');
     else { this.dropModels(new Set()); this.dropTrack(); void this.showCar(); }
   }
+  /** The host's choice is everyone's. */
+  setOutlook(change: Partial<Outlook>) { Object.assign(this.saved, change); this.save(); if (this.isHost) this.setLobby(change); this.changed(); }
   chooseCar(e: library.Entry, skin?: string) {
     const skins = e.manifest.skins ?? [];
     this.saved.car = { key: e.key, name: e.manifest.name, skin: skin ?? skins[Math.floor(Math.random() * skins.length)] };
@@ -279,7 +282,7 @@ export class App {
     await breathe();
     return { track: this.track.value, drivers: ready };
   }
-  private async enter(make: (p: { track: Track; drivers: Driver[] }) => RaceSession, drivers: { slot: number; place: number; name: string; car: CarChoice; me: boolean }[], choice: TrackChoice): Promise<boolean> {
+  private async enter(make: (p: { track: Track; drivers: Driver[] }) => RaceSession, drivers: { slot: number; place: number; name: string; car: CarChoice; me: boolean }[], choice: TrackChoice, outlook: Outlook): Promise<boolean> {
     if (this.loadingRace) return false;
     this.endSession();
     this.dialog = null;
@@ -288,6 +291,8 @@ export class App {
     try {
       const ready = await this.prepare(drivers, choice);
       this.showroom.show(false);
+      this.stage.setOutlook(outlook);
+      dress(ready.track.group);
       this.session = make(ready);
       this.session.setSensitivity(this.saved.sensitivity);
       this.session.setWheel(this.saved.wheel, this.saved.wheelRange);
@@ -300,7 +305,7 @@ export class App {
       this.stage.compile();
       return true;
     } catch (e) {
-      this.showroom.show(true);
+      this.menuLight();
       this.say(`Could not start: ${(e as Error).message}`);
       return false;
     } finally { this.loadingRace = false; this.busy = null; this.changed(); }
@@ -308,13 +313,15 @@ export class App {
   async practice() {
     await this.loadCatalog(2000);
     const { car, track, volume } = this.saved;
-    return this.enter(({ track: t, drivers }) => new RaceSession(this.stage, t, drivers, null, null, volume, () => this.toggleMenu()), [{ slot: 0, place: 0, name: 'You', car, me: true }], track);
+    return this.enter(({ track: t, drivers }) => new RaceSession(this.stage, t, drivers, null, null, volume, () => this.toggleMenu()), [{ slot: 0, place: 0, name: 'You', car, me: true }], track, outlookOf(this.saved));
   }
   private endSession() {
     this.session?.dispose();
     this.session = null;
-    this.showroom.show(true);
+    this.menuLight();
   }
+  /** The menus show the car on a clear day, whatever it was on track. */
+  private menuLight() { this.stage.setOutlook(outlookOf(null)); this.showroom.show(true); }
   leaveSession() {
     this.dialog = null;
     if (this.lobby) this.leaveLobby();
@@ -339,7 +346,7 @@ export class App {
       joined: () => {
         this.connecting = false;
         history.replaceState(null, '', `#${net.code}`);
-        if (this.lobby?.hostId === net.id && this.lobby.phase === 'lobby' && this.lobby.players.length === 1) this.setLobby({ track: this.saved.track });
+        if (this.lobby?.hostId === net.id && this.lobby.phase === 'lobby' && this.lobby.players.length === 1) this.setLobby({ track: this.saved.track, ...outlookOf(this.saved) });
       },
       race: () => { this.starting = this.starting.then(() => this.startOnline(net)); },
       car: (slot, s) => this.session?.receive(slot, s),
@@ -395,7 +402,7 @@ export class App {
       qualifying: s.qualifying === true,
       best: (slot) => this.lobby?.players.find((p) => p.slot === slot)?.best ?? null,
       status: () => `${Math.round(net.rtt)} ms`,
-    }, this.saved.volume, () => this.toggleMenu()), racers, s.settings.track);
+    }, this.saved.volume, () => this.toggleMenu()), racers, s.settings.track, outlookOf(s.settings));
     if (!ok) { this.leaveLobby(); return; }
     // The race may have been called off while we were loading, or this was qualifying and the race is next.
     if (this.lobby?.phase !== 'race' || this.lobby.heat !== s.heat) this.endSession();

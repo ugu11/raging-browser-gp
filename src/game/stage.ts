@@ -15,6 +15,8 @@ const PRESETS: Record<Quality, Preset> = {
   medium: { pixelRatio: 1.5, shadows: 2048, reach: 65, beyond: 0, texture: 1024, anisotropy: 4, far: 3000, shading: 1 },
   high: { pixelRatio: 2, shadows: 4096, reach: 90, beyond: 340, texture: 2048, anisotropy: 8, far: 5000, shading: 2 },
 };
+/** What is left of rain and spray where frames run long. */
+const THIN = 0.35;
 /** Where the light that throws shadows comes from. */
 const SUN = new THREE.Vector3();
 /** The shadow map's own axes. */
@@ -75,6 +77,8 @@ export class Stage {
   private postOn = true;
   /** What the governor may thin out. */
   grass: { share: number } | null = null;
+  /** Falling rain, and with it the spray behind cars. */
+  rain: { share: number } | null = null;
   readonly calm = matchMedia('(prefers-reduced-motion: reduce)');
   private lastEye = new THREE.Vector3();
   private rush = 0;
@@ -231,8 +235,13 @@ export class Stage {
     this.frame += (dt - this.frame) * 0.05;
     this.slow = this.frame > 1 / 52 ? this.slow + dt : 0;
     this.fast = this.frame < 1 / 57 ? this.fast + dt : 0;
-    if (this.slow > 0.8 && this.grass?.share) {
-      // Grass is the first to go, in two steps.
+    if (this.slow > 0.8 && this.rain && this.rain.share > THIN) {
+      // Rain and spray are the first to go, though never all of it: the others in a lobby have it too.
+      this.rain.share = THIN;
+      this.slow = 0;
+      this.holdUntil = now + 20_000;
+    } else if (this.slow > 0.8 && this.grass?.share) {
+      // Then grass, in two steps.
       this.grass.share = this.grass.share > 0.5 ? 0.5 : 0;
       this.slow = 0;
       this.holdUntil = now + 20_000;
@@ -248,6 +257,9 @@ export class Stage {
       if (this.scale === 1) this.postOn = true;
     } else if (this.fast > 4 && now > this.holdUntil && this.grass && this.grass.share < 1) {
       this.grass.share += 0.5;
+      this.fast = 0;
+    } else if (this.fast > 4 && now > this.holdUntil && this.rain) {
+      this.rain.share = 1;
       this.fast = 0;
     }
   }

@@ -52,6 +52,27 @@ describe('private lobbies', () => {
     expect(b.last('error').code).toBe('kicked');
     expect(a.state.players).toHaveLength(1);
   });
+  it('lets the host choose time of day and weather for everyone, now and later', () => {
+    const { m, a, b, code } = pair(), set = (s: object) => { a.send({ t: 'settings', settings: { ...a.state.settings, ...s } }); return b.state.settings; };
+    expect(b.state.settings).toMatchObject({ time: 'day', weather: 'clear' });
+    b.send({ t: 'settings', settings: { ...b.state.settings, weather: 'rain' } });
+    expect(a.state.settings.weather).toBe('clear');
+    expect(set({ time: 'sunset', weather: 'rain' })).toMatchObject({ time: 'sunset', weather: 'rain' });
+    const late = client(m, '2.2.2.2');
+    late.send({ t: 'join', code, name: 'Cy', car });
+    expect(late.state.settings).toMatchObject({ time: 'sunset', weather: 'rain' });
+    b.close();
+    const again = client(m);
+    again.send({ t: 'resume', code, token: b.last('joined').token });
+    expect(again.state.settings).toMatchObject({ time: 'sunset', weather: 'rain' });
+    set({ time: 'midnight', weather: { snow: 1 } });
+    expect(a.state.settings).toMatchObject({ time: 'day', weather: 'clear' });
+    // A browser from before there was weather leaves both out.
+    a.send({ t: 'settings', settings: { ...a.state.settings, weather: 'overcast' } });
+    const { time: _, weather: __, ...old } = a.state.settings;
+    a.send({ t: 'settings', settings: old as never });
+    expect(a.state.settings).toMatchObject({ time: 'day', weather: 'clear', laps: 3 });
+  });
   it('keeps a dropped seat briefly, then hands the lobby over and cleans up', async () => {
     const { m, a, b, code } = pair();
     b.close();

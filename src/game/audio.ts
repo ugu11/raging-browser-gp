@@ -32,7 +32,7 @@ export class Sound {
   private decoded = new Map<SoundCar, Ready | null>();
   private axles: { scrub: GainNode; tone: BiquadFilterNode; squeal: GainNode; howl: GainNode; sources: AudioBufferSourceNode[]; pan: StereoPannerNode }[];
   private kerb: { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode };
-  private grass: GainNode; private gravel: GainNode; private road: GainNode; private wind: GainNode; private scraping: GainNode;
+  private grass: GainNode; private gravel: GainNode; private road: GainNode; private wind: GainNode; private scraping: GainNode; private drops: GainNode;
   private onHide = () => { if (this.ctx instanceof AudioContext) void (document.hidden ? this.ctx.suspend() : this.ctx.resume()); };
 
   constructor(volume: number, ctx: BaseAudioContext = new AudioContext()) {
@@ -59,6 +59,7 @@ export class Sound {
     this.kerb = { pan, gain, source: loopOf(ctx, keep(made.kerb), filterNode(ctx, gain, 'lowpass', 1100, 0.5)) };
     this.grass = hiss('lowpass', 330, 0.7); this.road = hiss('lowpass', 420, 0.5); this.wind = hiss('bandpass', 1000, 0.35);
     this.gravel = gainNode(ctx, this.out); loopOf(ctx, keep(made.gravel), this.gravel);
+    this.drops = hiss('bandpass', 3200, 0.3);
     this.scraping = gainNode(ctx, this.out); loopOf(ctx, keep(made.scrape), this.scraping);
   }
   setVolume(v: number) { this.out.gain.setTargetAtTime(v * 0.5, this.ctx.currentTime, 0.02); }
@@ -106,6 +107,8 @@ export class Sound {
     aim(this.grass.gain, m.grass * 1.1, t, 0.06); aim(this.gravel.gain, m.gravel * 0.8, t, 0.06);
     aim(this.road.gain, m.road * 0.2, t, 0.1); aim(this.wind.gain, 0.13 * Math.min(1.3, speed / 75) ** 2, t, 0.15);
   }
+  /** Rain around the listener, 0..1. Call every frame. */
+  rain(amount: number) { aim(this.drops.gain, 0.045 * amount, this.ctx.currentTime, 0.25); }
   /** Body against a wall or another car, 0..1. Call every frame. */
   scrape(amount: number) { aim(this.scraping.gain, 0.8 * Math.min(1, Math.max(0, amount)) ** 0.7, this.ctx.currentTime, 0.03); }
   hit(strength: number) {

@@ -4,7 +4,7 @@ import type { Controls } from './physics.ts';
 export interface Pad { readonly id: string; readonly connected: boolean; readonly mapping: string; readonly axes: readonly number[]; readonly buttons: readonly { readonly value: number }[] }
 /** One axis or button of one device, with its readings at rest and fully pressed. `nth` tells two of the same model apart. */
 export interface Source { id: string; nth: number; kind: 'axis' | 'button'; i: number; from: number; to: number }
-export type Action = 'reset' | 'camera' | 'line' | 'menu';
+export type Action = 'reset' | 'camera' | 'line' | 'ghost' | 'menu';
 export type Role = 'steer' | 'throttle' | 'brake' | 'handbrake' | 'look' | Action;
 /** What the driver showed us during setup. `steer` runs from straight ahead to full left. */
 export type Wheel = Partial<Record<Role, Source>> & Record<'steer' | 'throttle' | 'brake', Source>;

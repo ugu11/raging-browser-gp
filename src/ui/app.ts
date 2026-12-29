@@ -17,7 +17,8 @@ import { cleanSetup, type Setup } from '../../shared/setup.ts';
 import { classOf } from '../ac/class.ts';
 import type { CarSpecs } from '../ac/pack.ts';
 import { canTune } from '../game/slide.ts';
-import type { LapTrace } from '../game/lap-trace.ts';
+import { Ghost, GHOST_NAMES, GHOSTS, type GhostKind } from '../game/ghost.ts';
+import { LapTrace } from '../game/lap-trace.ts';
 import * as account from '../net/account.ts';
 import { bestLap, keepLap } from '../net/best-laps.ts';
 import * as catalog from '../net/catalog.ts';
@@ -27,10 +28,10 @@ import { bestRun, DRIFT_ALONE, saveRun } from './drift-runs.ts';
 import { Showroom } from './showroom.ts';
 
 interface CarSetup { on: boolean; setup: Setup }
-interface Saved extends Outlook { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; grass: boolean; wheel: Wheel | null; wheelRange: number; touch: TouchMode; joystick: 'left' | 'right'; /** Per car. Kept while switched off. */ setups: Record<string, CarSetup> }
+interface Saved extends Outlook { name: string; car: CarChoice; track: TrackChoice; quality: Quality; volume: number; sensitivity: number; racingLine: boolean; ghost: GhostKind; grass: boolean; wheel: Wheel | null; wheelRange: number; touch: TouchMode; joystick: 'left' | 'right'; /** Per car. Kept while switched off. */ setups: Record<string, CarSetup> }
 const DEFAULTS: Saved = {
   name: '', car: { key: BUILTIN_CAR, name: 'Starter GT', skin: 'Signal' }, track: { key: BUILTIN_TRACK, layout: '', name: 'Starter Raceway' },
-  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1, racingLine: true, grass: true, wheel: null, wheelRange: 0.4, touch: 'auto', joystick: 'left', setups: {}, ...outlookOf(null),
+  quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', volume: 0.7, sensitivity: 1, racingLine: true, ghost: 'off', grass: true, wheel: null, wheelRange: 0.4, touch: 'auto', joystick: 'left', setups: {}, ...outlookOf(null),
 };
 const STORE = 'rbgp';
 export const load = (): Saved => { try { const s = JSON.parse(localStorage.getItem(STORE) ?? '{}'); return { ...DEFAULTS, ...s, ...outlookOf(s) }; } catch { return DEFAULTS; } };
@@ -146,11 +147,12 @@ export class App {
     if (!this.driver) return;
     const session = this.session;
     try {
-      if (r.rank === 1 && r.improved) this.say(`${clock(r.time / 1000)} saved. A new world record on ${track.name}`);
-      else if (r.improved) this.say(`${clock(r.time / 1000)} saved. You are number ${r.rank} on ${track.name}`);
       const r = await account.addTime({ track, car: car.name, carKey: car.key, time: Math.round(lap * 1000), lap: trace ? String(trace) : undefined, sectors });
       if (r.improved && session) void this.sectorRecord(track, session);
+      if (r.rank === 1 && r.improved) this.say(`${clock(r.time / 1000)} saved. A new world record on ${track.name}`);
+      else if (r.improved) this.say(`${clock(r.time / 1000)} saved. You are number ${r.rank} on ${track.name}`);
       else if (r.car?.improved) this.say(`${clock(r.car.time / 1000)} saved. You are number ${r.car.rank} on ${track.name} with this car`);
+      if ((this.saved.ghost === 'world' && r.improved && r.rank === 1) || (this.saved.ghost === 'car' && r.car?.improved && r.car.rank === 1)) void this.haunt?.(false);
       if (r.improved || r.car?.improved) await this.readRecords().catch(() => {});
     } catch (e) { this.say(`Lap not saved. ${(e as Error).message}`); }
   }
@@ -177,7 +179,31 @@ export class App {
     if (account.enabled) await account.board(track).then((b) => session.setSectorRecord(b.sectors), () => {});
   }
 
+  /** Puts the chosen ghost on the track. With `say` the driver hears what it is, or why there is none. */
+  private async showGhost(session: RaceSession, track: TrackChoice, car: CarChoice, say: boolean) {
+    const kind = this.saved.ghost, request = ++this.ghostRequest, current = () => this.session === session && this.ghostRequest === request, note = (t: string) => { if (say && current()) session.hud.note(t, 3); };
+    if (kind === 'off') { session.setGhost(null); return note('Ghost off'); }
+    note(`Ghost: ${GHOST_NAMES[kind]}`);
+    try {
+      let lap = session.personal, label = 'You', shape = car;
+      if (kind !== 'mine') {
+        if (!account.enabled) await account.check();
+        const g = account.enabled ? await account.ghost(track, kind === 'car' ? car.name : undefined) : null;
+        lap = g && LapTrace.parse(g.lap);
+        // Another car is only shown as itself when it is on this computer already: a ghost is not worth a long download.
+        if (g) { label = g.name; if (g.carKey !== car.key && (await library.get(g.carKey))) shape = { key: g.carKey, name: g.car, skin: '' }; }
+      }
+      if (!current()) return;
+      if (!lap) { session.setGhost(null); return note(kind === 'mine' ? 'No best lap here yet with this car. Drive one to see its ghost' : account.enabled ? 'No ghost for this record yet' : 'Records are not available right now'); }
+      const model = await this.model(shape).catch(() => this.model(car));
+      if (current()) session.setGhost(new Ghost(lap, model, kind, `${label}  ${clock(lap.time)}`));
+    } catch (e) { if (current()) session.setGhost(null); note(`No ghost. ${(e as Error).message}`); }
+  }
+  private haunt: ((say: boolean) => Promise<void>) | null = null;
+  private ghostRequest = 0;
+
   // Preferences ---------------------------------------------------------------------------------
+  setGhost(g: GhostKind, say = false) { this.saved.ghost = g; void this.haunt?.(say); this.save(); this.changed(); }
   setName(name: string) { this.saved.name = name.slice(0, 20); this.save(); this.changed(); }
   setVolume(v: number) { this.saved.volume = v; this.session?.setVolume(v); this.save(); this.changed(); }
   setSensitivity(v: number) { this.saved.sensitivity = v; this.session?.setSensitivity(v); this.save(); this.changed(); }
@@ -356,9 +382,12 @@ export class App {
       if (!mine.car.setup) this.session.onBest = (lap, trace, sectors) => void this.saveLap(choice, mine.car, lap, trace, sectors);
       const session = this.session;
       if (!mine.car.setup && !session.drift) void this.sectorRecord(choice, session);
-      session.onPersonal = (lap) => void keepLap(choice, mine.car, lap);
-      void bestLap(choice, mine.car).then((lap) => { if (lap && lap.time < (session.personal?.time ?? Infinity)) session.personal = lap; });
       void this.followRecords(session, choice, mine.car);
+      session.onPersonal = (lap) => { void keepLap(choice, mine.car, lap); if (this.saved.ghost === 'mine') void this.haunt?.(false); };
+      void bestLap(choice, mine.car).then((lap) => { if (lap && lap.time < (session.personal?.time ?? Infinity)) { session.personal = lap; if (this.saved.ghost === 'mine') void this.haunt?.(false); } });
+      session.onGhost = () => this.setGhost(GHOSTS[(GHOSTS.indexOf(this.saved.ghost) + 1) % GHOSTS.length]!, true);
+      this.haunt = session.hot ? (say) => this.showGhost(session, choice, mine.car, say) : null;
+      void this.haunt?.(false);
       this.stage.compile();
       return true;
     } catch (e) {
@@ -381,7 +410,7 @@ export class App {
   }
   private endSession() {
     this.session?.dispose();
-    this.session = null;
+    this.session = this.haunt = null;
     this.menuLight();
   }
   /** The menus show the car on a clear day, whatever it was on track. */

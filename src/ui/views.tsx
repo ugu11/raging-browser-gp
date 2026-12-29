@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { MAX_PLAYERS, MAX_QUALIFYING, outlookOf, RALLY_GAP, type Mode, type Outlook, type Result, type Time, type Weather } from '../../shared/protocol.ts';
 import { isBuiltin } from '../builtin.ts';
+import { GHOST_NAMES, GHOSTS, type GhostKind } from '../game/ghost.ts';
 import { clock } from '../game/hud.ts';
 import type { Quality } from '../game/stage.ts';
 import type { TouchMode } from '../game/touch.ts';
@@ -60,7 +61,7 @@ export function Root({ app }: P) {
   </>;
 }
 
-const Keys = () => <p class="keys"><kbd>↑↓←→</kbd> or <kbd>WASD</kbd> drive, <kbd>Space</kbd> handbrake, <kbd>R</kbd> reset, <kbd>C</kbd> camera, <kbd>B</kbd> look back, <kbd>L</kbd> racing line. Gamepads and wheels work too.</p>;
+const Keys = () => <p class="keys"><kbd>↑↓←→</kbd> or <kbd>WASD</kbd> drive, <kbd>Space</kbd> handbrake, <kbd>R</kbd> reset, <kbd>C</kbd> camera, <kbd>B</kbd> look back, <kbd>L</kbd> racing line, <kbd>G</kbd> ghost. Gamepads and wheels work too.</p>;
 
 function HudMount({ app }: P) {
   const ref = useRef<HTMLDivElement>(null), hud = app.session!.hud;
@@ -256,6 +257,8 @@ function Settings({ app }: P) {
     <p class="hint">Lower turns the wheel more gently when you press a key or move the stick. Higher reacts faster. A racing wheel is not affected.</p>
     <div class="options"><span>Racing line</span><button class="switch" role="switch" aria-label="Racing line" aria-checked={app.saved.racingLine} onClick={() => app.setRacingLine(!app.saved.racingLine)}>{app.saved.racingLine ? 'On' : 'Off'}</button></div>
     <p class="hint">Shows the way round on the road, red where you should brake. Press L while driving to switch it.</p>
+    <label class="field">Ghost<select value={app.saved.ghost} onChange={(e) => app.setGhost(e.currentTarget.value as GhostKind)}>{GHOSTS.map((g) => <option value={g}>{GHOST_NAMES[g]}</option>)}</select></label>
+    <p class="hint">A see-through car that drives the lap again, in practice and qualifying. Press G while driving for the next one.</p>
     <label class="field">Graphics<select value={app.saved.quality} onChange={(e) => app.setQuality(e.currentTarget.value as Quality)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
     <div class="options"><span>3D grass</span><button class="switch" role="switch" aria-label="3D grass" aria-checked={app.saved.grass && app.saved.quality !== 'low'} disabled={app.saved.quality === 'low'} onClick={() => app.setGrass(!app.saved.grass)}>{app.saved.grass && app.saved.quality !== 'low' ? 'On' : 'Off'}</button></div>
     <p class="hint">Blades of grass beside the road. {app.saved.quality === 'low' ? 'Needs Medium or High graphics.' : 'Medium shows fewer of them.'}</p>

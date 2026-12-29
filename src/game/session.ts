@@ -14,6 +14,7 @@ import type { Wheel } from './devices.ts';
 import { Grass, GRASS, lawnOf } from './grass.ts';
 import { Input } from './input.ts';
 import { Delta } from './delta.ts';
+import type { Ghost } from './ghost.ts';
 import { LapRecorder, type LapTrace } from './lap-trace.ts';
 import { helpFor } from './help.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
@@ -102,6 +103,9 @@ export class RaceSession {
   private sectors: Sectors | null = null;
   private sectorBar: SectorBar | null = null;
   private remembered: LapTrace | null = null;
+  private ghost: Ghost | null = null;
+  /** The driver asked for the next kind of ghost with a key. */
+  onGhost: (() => void) | null = null;
   /** Points of a drift run that was just finished. */
   onRun: ((points: number) => void) | null = null;
   private accumulator = 0;
@@ -166,6 +170,7 @@ export class RaceSession {
       if (a === 'menu') onMenu();
       else if (a === 'camera') { this.rig.mode = (this.rig.mode + 1) % CAMERAS.length; this.rig.snap(); this.hud.note(CAMERAS[this.rig.mode]!, 1.2); }
       else if (a === 'line') this.toggleLine();
+      else if (a === 'ghost') { if (this.hot) this.onGhost?.(); else this.hud.note('Ghosts are for practice and qualifying', 2); }
       else if (this.started && !this.tracker.finished) this.reset();
     });
     this.input.enabled = true;
@@ -192,6 +197,11 @@ export class RaceSession {
       stage.scene.add((this.grass = new Grass(lawn, track, limits)).group);
     }
     stage.grass = this.grass;
+  }
+  setGhost(g: Ghost | null) {
+    this.ghost?.dispose();
+    this.ghost = g;
+    if (g) this.stage.scene.add(g.root);
   }
   private toggleLine() {
     if (!this.track.spline) return this.hud.note('This track has no racing line', 2);
@@ -294,6 +304,7 @@ export class RaceSession {
     const speed = car.forwardSpeed;
     this.view.update(this.pos, this.rot, car.steerAngle, speed, car.accel, car.gaps, dt);
     this.rig.update(this.stage.camera, { position: this.pos, rotation: this.rot, velocity: car.velocity }, car.shape, this.view.instance.eye, track.collider, this.input.lookBack, dt);
+    this.ghost?.update(this.started && tracker.timed && !tracker.finished ? this.time - STEP + this.accumulator - tracker.lapStart : null, this.stage.camera.position, this.pos, dt);
     this.grass?.update(this.stage.camera.position, this.pos, this.rot, dt, this.stage.calm.matches);
     track.shade?.update(dt);
     this.effects(speed, dt);
@@ -393,6 +404,7 @@ export class RaceSession {
     this.dust.dispose();
     this.rain.dispose();
     this.stage.rain = null;
+    this.setGhost(null);
     this.guide?.dispose();
     this.drift?.dispose();
     this.setGrass(false);

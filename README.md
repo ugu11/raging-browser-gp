@@ -40,6 +40,7 @@ If you do not need Vercel, step 1 alone is enough: that server also serves the g
 | R | Back onto the track |
 | C | Change camera |
 | L | Racing line on or off |
+| G | Next ghost: off, my best lap, world record, world record with my car |
 | B | Look back |
 | Esc | Menu |
 
@@ -93,6 +94,8 @@ On such **loose roads** the tyres let go later and more gently, so the car keeps
 **Setup**, next to your car in the menu, turns on the **new sliding physics** for that car. It is on trial, so it is off until you do, and each car remembers it. With it, power beyond what the rear tyres can hold, a differential that locks and plenty of steering angle let a car keep a slide and its speed on the throttle alone, without more handbrake. Nothing has to be marked as a drift car: a weak or front-driven one will not do it, and a GT car on slicks drives as it always did. Road and sports cars can be set up as well, with two drift setups to start from or your own rear grip, differential, steering angle, power, camber and toe. Mods imported before this, or before the game could read a packed `data.acd` and a car's wings and springs, lack those figures and get usual ones until you import them again. Lobbies show who has it on, and such laps do not go on the leaderboards.
 
 The **time difference** at the top compares you all the way round with your best lap here with this car, also from earlier days: green and minus when you are faster, red and plus when slower. That lap is kept in your browser. After the line the difference of the whole lap stays for a moment.
+
+A **ghost** is a see-through car that drives a recorded lap again beside you, in practice and qualifying: your own best lap with this car, the world record of the track, or the world record with your car. Choose it in Settings or with G. It fades when you are close, and nothing can hit it. Records set before laps were kept have no ghost until somebody beats them. If you do not have the car of a record on this computer, the ghost looks like yours.
 
 The **racing line** runs along the road ahead: green means your speed is fine, amber lift, red brake. The speeds suit your car and the surface the line runs over. It uses the track's own AI line where that is a real racing line, and works one out where it is not. Switch it off with L or in Settings.
 

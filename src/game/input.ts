@@ -5,7 +5,7 @@ import type { TouchControls } from './touch.ts';
 const KEYS = {
   throttle: ['ArrowUp', 'KeyW'], brake: ['ArrowDown', 'KeyS'], left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], handbrake: ['Space'],
 };
-const ACTIONS: Record<string, Action> = { KeyR: 'reset', KeyC: 'camera', KeyL: 'line', Escape: 'menu' };
+const ACTIONS: Record<string, Action> = { KeyR: 'reset', KeyC: 'camera', KeyL: 'line', KeyG: 'ghost', Escape: 'menu' };
 const DRIVING = new Set([...Object.values(KEYS).flat(), 'KeyB', ...Object.keys(ACTIONS)]);
 
 /** Keyboard (by key position, so WASD works on any layout), gamepads, wheels and the screen, all at once. */

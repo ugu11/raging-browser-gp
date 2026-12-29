@@ -6,6 +6,7 @@ import type { Spawn, Track } from '../ac/track.ts';
 import { airAround, type Air } from './air.ts';
 import { CAMERAS, CameraRig } from './camera.ts';
 import { gapText, gapTo, Pace, stageGapText } from './gaps.ts';
+import { Dust, Trail } from './dust.ts';
 import { clock, Hud, type Standing } from './hud.ts';
 import type { Wheel } from './devices.ts';
 import { Input } from './input.ts';
@@ -64,8 +65,9 @@ export class RaceSession {
   private touch: TouchControls;
   private view: CarView;
   private rig = new CameraRig();
-  private remotes = new Map<number, RemoteCar & { name: string; pace: Pace; delay: number }>();
+  private remotes = new Map<number, RemoteCar & { name: string; pace: Pace; delay: number; trail: Trail }>();
   private skids = new SkidMarks();
+  private dust = new Dust();
   private sound: Sound;
   private pace = new Pace();
   private air: Air = { tow: 0, dirty: 0, push: 0 };
@@ -110,10 +112,10 @@ export class RaceSession {
     if (this.qualifying) this.tracker = new LapTracker(track, spawn, format!.qualifying, 0, true);
     else this.tracker = new LapTracker(track, this.rally ? track.spawns[0]! : spawn, !format || format.mode === 'endurance' ? 0 : this.rally ? 1 : format.laps, format?.mode === 'endurance' ? format.minutes * 60 : 0);
     this.limits = new TrackLimits(track, this.tracker, link?.limits === false ? 'off' : link && !this.qualifying ? 'race' : 'lap');
-    stage.scene.add(track.group, this.view.root, this.skids.mesh);
+    stage.scene.add(track.group, this.view.root, this.skids.mesh, this.dust.mesh);
     for (const d of drivers) {
       if (d.me) continue;
-      const r = Object.assign(new RemoteCar(d.model, d.name, spawnOf(d)), { name: d.name, pace: new Pace(), delay: delayOf(d) });
+      const r = Object.assign(new RemoteCar(d.model, d.name, spawnOf(d)), { name: d.name, pace: new Pace(), delay: delayOf(d), trail: new Trail() });
       this.remotes.set(d.slot, r);
       stage.scene.add(r.view.root);
     }
@@ -163,6 +165,7 @@ export class RaceSession {
     this.car.place(contact, s.heading);
     this.car.untouchable = RESET_GRACE;
     this.airborne = 0;
+    this.dust.clear();
     this.rig.snap();
   }
 
@@ -230,7 +233,7 @@ export class RaceSession {
     const speed = car.forwardSpeed;
     this.view.update(this.pos, this.rot, car.steerAngle, speed, car.accel, car.gaps, dt);
     this.rig.update(this.stage.camera, { position: this.pos, rotation: this.rot, velocity: car.velocity }, car.shape, this.view.instance.eye, track.collider, this.input.lookBack, dt);
-    this.effects(speed);
+    this.effects(speed, dt);
 
     this.sendTimer += dt;
     if (link && this.sendTimer >= 1 / SEND_HZ) {
@@ -272,8 +275,8 @@ export class RaceSession {
     link?.lap(tracker.laps, best, tracker.lapTimes.reduce((a, b) => a + b, 0), tracker.finished, this.limits.penalty);
   }
 
-  private effects(speed: number) {
-    const { car, sound } = this;
+  private effects(speed: number, dt: number) {
+    const { car, sound, dust } = this;
     sound.engine('me', this.me.model, { rpm: car.rpm, throttle: car.throttle, gear: car.gear, speed, level: 0.8, far: 0, pan: 0, doppler: 1, sliding: false });
     sound.tyres(car, car.velocity.length());
     sound.scrape(car.scrape);
@@ -285,13 +288,17 @@ export class RaceSession {
       // Rubber only stays on hard ground, whatever the other wheels are on.
       this.skids.mark(i, car.slips[i]! > 0.4 && hard(car.under[i]!) && car.gaps[i]! < 0.08 && Math.abs(speed) > 1, contact, across);
     }
+    dust.begin(this.stage.quality, dt, this.stage.calm.matches);
+    dust.own(car, this.pos, this.rot);
     const cam = this.stage.camera;
     cam.getWorldDirection(noseOf);
     for (const [slot, r] of this.remotes) {
       const at = placeSound(cam.position, noseOf, car.velocity, r.position, r.velocity), st = r.state;
       r.view.fadeTag(at.far);
+      dust.rival(r, this.track.collider, cam.position);
       sound.engine(`r${slot}`, r.view.model, { ...at, rpm: st?.rpm ?? 1000, throttle: st?.throttle ? 1 : 0, gear: st?.gear ?? 1, speed: r.velocity.length(), sliding: st?.sliding ?? false });
     }
+    dust.end();
   }
 
   dispose() {
@@ -300,6 +307,7 @@ export class RaceSession {
     this.sound.dispose();
     this.view.dispose();
     this.skids.dispose();
+    this.dust.dispose();
     this.guide?.dispose();
     for (const r of this.remotes.values()) r.view.dispose();
     this.track.group.removeFromParent();

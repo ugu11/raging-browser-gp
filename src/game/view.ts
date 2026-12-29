@@ -56,6 +56,7 @@ function nameTag(label: string) {
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, sizeAttenuation: false, depthTest: true, fog: false, toneMapped: false }));
+  s.renderOrder = 3; // readable through dust
   s.scale.set((c.width / c.height) * 0.032, 0.032, 1);
   return s;
 }

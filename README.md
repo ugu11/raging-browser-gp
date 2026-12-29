@@ -185,11 +185,13 @@ Only the engine itself is taken from the bank; tyres, wind and hits are always s
 
 | Setting | |
 | --- | --- |
-| Low | Plain lighting, for weak graphics chips |
+| Low | Plain lighting and only a little dust and tyre smoke, for weak graphics chips |
 | Medium | Sun shadows, clouds, sky reflections, asphalt that catches the sun |
 | High | Adds lacquered paint, road texture relief, sharper and longer shadows, soft shade where things meet, glow, and blurred edges at speed |
 
-If the frame rate drops, the game first lowers the resolution and then switches off the soft shade, glow and blur. The blur also stays off when the system asks for reduced motion.
+If the frame rate drops, the game first lowers the resolution and then switches off the soft shade, glow and blur. The blur also stays off when the system asks for reduced motion, and there is half as much dust.
+
+Tyres smoke when they are locked, spinning at a start or well sideways, and wheels trail dust on gravel, dirt and sand. The colour goes by the kind of surface the mod gives, not by its texture. For rivals it is worked out from how they move, up to 150 m away on High.
 
 ## Settings
 

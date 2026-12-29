@@ -42,7 +42,7 @@ export class Stage {
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private post: PostChain | null = null;
   private postOn = true;
-  private calm = matchMedia('(prefers-reduced-motion: reduce)');
+  readonly calm = matchMedia('(prefers-reduced-motion: reduce)');
   private lastEye = new THREE.Vector3();
   private rush = 0;
   private scale = 1;

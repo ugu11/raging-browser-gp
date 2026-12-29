@@ -54,8 +54,13 @@ function texture(size: number, px: (u: number, v: number, noise: number) => V): 
   }
   return out;
 }
-const material = (name: string, tex: string, props: Record<string, number> = {}, shader = 'ksPerPixel'): Kn5Material =>
-  ({ name, shader, blend: 0, alphaTested: false, props: { ksAmbient: 0.45, ksDiffuse: 0.45, ...props }, samplers: { txDiffuse: tex } });
+/** Normal map of a height in texels, drawn as Assetto Corsa expects: red leans right, green leans down the picture. */
+const relief = (size: number, height: (u: number, v: number) => number) => texture(size, (u, v) => {
+  const e = 0.5 / size, x = height(u - e, v) - height(u + e, v), y = height(u, v - e) - height(u, v + e), l = Math.hypot(x, y, 1);
+  return [127.5 + (x / l) * 127.5, 127.5 + (y / l) * 127.5, 127.5 + 127.5 / l];
+});
+const material = (name: string, tex: string, props: Record<string, number> = {}, shader = 'ksPerPixel', normal?: string): Kn5Material =>
+  ({ name, shader, blend: 0, alphaTested: false, props: { ksAmbient: 0.45, ksDiffuse: 0.45, ...props }, samplers: { txDiffuse: tex, ...(normal && { txNormal: normal }) } });
 
 // x, z, elevation. The start line is at the first point, with the grid on the straight behind it.
 const CONTROL: V[] = [
@@ -162,10 +167,13 @@ export function buildBuiltinTrack(): Pack {
     { name: 'grass.dds', data: texture(128, (_u, _v, n) => [92 + n * 34, 118 + n * 40, 58 + n * 24]) },
     { name: 'kerb.dds', data: texture(32, (_u, v, n) => (v < 0.5 ? [196 + n * 16, 44, 36] : grey(226 + n * 16))) },
     { name: 'wall.dds', data: texture(64, (u, v, n) => (v < 0.22 ? (u < 0.5 ? [236, 190, 24] : [30, 32, 36]) : grey(172 + n * 18))) },
+    // Cast sections with an open joint and a groove under the painted band; kerbs with a rib every half metre.
+    { name: 'wall_nm.dds', data: relief(128, (u, v) => 2.5 * Math.min(1, Math.abs(((u * 2) % 1) - 0.5) * 40) + 2 * Math.min(1, Math.abs(v - 0.25) * 40) + 0.25 * Math.sin(u * 82) * Math.sin(v * 25 + u * 19)) },
+    { name: 'kerb_nm.dds', data: relief(64, (_u, v) => 1.6 * Math.abs(Math.sin(v * 8 * Math.PI))) },
     { name: 'tree.dds', data: texture(32, (_u, v, n) => [48 + v * 34 + n * 14, 78 + v * 34 + n * 18, 44 + v * 12]) },
     { name: 'trunk.dds', data: texture(16, (_u, _v, n) => [86 + n * 26, 66 + n * 20, 48 + n * 16]) },
     { name: 'check.dds', data: texture(32, (u, v) => ((u < 0.5) === (v < 0.5) ? grey(240) : grey(28))) },
-  ], [material('road', 'road.dds'), material('grass', 'grass.dds'), material('kerb', 'kerb.dds'), material('wall', 'wall.dds'), material('tree', 'tree.dds'), material('trunk', 'trunk.dds'), material('check', 'check.dds')],
+  ], [material('road', 'road.dds'), material('grass', 'grass.dds'), material('kerb', 'kerb.dds', {}, 'ksPerPixelNM', 'kerb_nm.dds'), material('wall', 'wall.dds', {}, 'ksPerPixelNM', 'wall_nm.dds'), material('tree', 'tree.dds'), material('trunk', 'trunk.dds'), material('check', 'check.dds')],
   { name: 'raceway', children: [...meshes, ...nodes] });
 
   return Pack.build({ kind: 'track', id: 'raceway', name: 'Starter Raceway', layouts: [{ id: '', name: 'Starter Raceway', length: `${(curve.getLength() / 1000).toFixed(1)} km` }] },
@@ -218,15 +226,16 @@ export function buildBuiltinCar(): Pack {
     }
   }
   const wheels = ([['LF', 0.9, 1.33], ['RF', -0.9, 1.33], ['LR', 0.91, -1.27], ['RR', -0.91, -1.27]] as const).map(([n, x, z]): NodeInput => ({
-    name: `WHEEL_${n}`, matrix: new THREE.Matrix4().makeTranslation(x, R, z).elements, children: [tyre.mesh(`tyre_${n}`, 2), rim.mesh(`rim_${n}`, 3)],
+    name: `WHEEL_${n}`, matrix: new THREE.Matrix4().makeTranslation(x, R, z).elements, children: [tyre.mesh(`tyre_${n}`, 6), rim.mesh(`rim_${n}`, 3)],
   }));
   const flat = (c: V) => texture(4, () => c);
   const kn5 = writeKn5([
     { name: 'paint.dds', data: flat(PAINT.Signal!) }, { name: 'glass.dds', data: flat([24, 30, 36]) }, { name: 'dark.dds', data: flat([30, 31, 33]) },
     { name: 'rim.dds', data: flat([176, 180, 184]) }, { name: 'lamp.dds', data: flat([250, 246, 224]) }, { name: 'tail.dds', data: flat([200, 20, 24]) },
+    { name: 'tyre_nm.dds', data: relief(32, (_u, v) => 1.2 * Math.min(1, Math.abs(((v * 4) % 1) - 0.5) * 4)) },
   ], [
     material('paint', 'paint.dds', { fresnelMaxLevel: 0.55, ksSpecularEXP: 120 }, 'ksPerPixelMultiMap'), material('glass', 'glass.dds', { fresnelMaxLevel: 0.75, ksSpecularEXP: 220 }),
-    material('dark', 'dark.dds'), material('rim', 'rim.dds', { fresnelMaxLevel: 0.6 }), material('lamp', 'lamp.dds', { fresnelMaxLevel: 0.4 }), material('tail', 'tail.dds', { fresnelMaxLevel: 0.4 }),
+    material('dark', 'dark.dds'), material('rim', 'rim.dds', { fresnelMaxLevel: 0.6 }), material('lamp', 'lamp.dds', { fresnelMaxLevel: 0.4 }), material('tail', 'tail.dds', { fresnelMaxLevel: 0.4 }), material('tyre', 'dark.dds', {}, 'ksPerPixelNM', 'tyre_nm.dds'),
   ], { name: 'starter', children: [paint.mesh('body', 0), glass.mesh('glass', 1), dark.mesh('trim', 2), lamp.mesh('lamps', 4), tail.mesh('tails', 5), ...wheels] });
   return Pack.build({
     kind: 'car', id: 'starter', name: 'Starter GT', skins: Object.keys(PAINT),

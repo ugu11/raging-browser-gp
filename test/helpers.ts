@@ -21,3 +21,14 @@ export function autopilot(track: Track, pos: THREE.Vector3, heading: number, spe
   }
   return { throttle: speed < limit ? 1 : 0, brake: speed > limit + 2 ? 1 : 0, steer: err > 0.03 ? 1 : err < -0.03 ? -1 : 0, handbrake: false };
 }
+
+/** Uncompressed square DDS from a function giving 0-255 RGBA. */
+export function dds(size: number, px: (u: number, v: number) => number[]) {
+  const d = new Uint8Array(128 + size * size * 4), v = new DataView(d.buffer);
+  d.set([0x44, 0x44, 0x53, 0x20]);
+  for (const [o, x] of [[12, size], [16, size], [28, 1], [80, 0x41], [88, 32], [92, 0xff], [96, 0xff00], [100, 0xff0000], [104, 0xff000000]] as const) v.setUint32(o, x, true);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) d.set(px((x + 0.5) / size, (y + 0.5) / size), 128 + (y * size + x) * 4);
+  return d;
+}
+/** Texel of a normal map for a surface leaning towards larger u and v. */
+export const relief = (x: number, y: number) => { const l = Math.hypot(x, y, 1); return [(x / l + 1) * 127.5, (y / l + 1) * 127.5, (1 / l + 1) * 127.5, 255]; };

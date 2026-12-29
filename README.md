@@ -170,7 +170,12 @@ What is read from a mod:
 
 As in Assetto Corsa, only track meshes whose name starts with a digit can be hit.
 
-Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_car.json` are used instead), animations, and Custom Shaders Patch extras. Normal maps are ignored to keep things fast.
+Not supported: encrypted models, packed `data.acd` physics (the numbers in `ui_car.json` are used instead), animations, and Custom Shaders Patch extras.
+
+**Relief and shine** come from the materials in the model:
+
+- Normal maps (`txNormal`), detail normal maps (`txNormalDetail`, `txDetailNM`) and, for the multimap shaders, `txMaps` (red: specular, green: gloss, blue: reflection). They are loaded at half the size of colour textures. Flat dummies, ordinary pictures and object-space maps in their place are ignored.
+- Beside the road a surface is matt unless its shader and values (`ksSpecular`, `ksSpecularEXP`, `fresnelMaxLevel`, `fresnelC`) say otherwise. Names such as `armco`, `window` or `concrete` then decide whether it shines like metal, glass or neither, and nothing becomes a mirror. Kerbs always have a dull gloss.
 
 ### Engine sound
 
@@ -186,8 +191,8 @@ Only the engine itself is taken from the bank; tyres, wind and hits are always s
 | Setting | |
 | --- | --- |
 | Low | Plain lighting, for weak graphics chips |
-| Medium | Sun shadows, clouds, sky reflections, asphalt that catches the sun |
-| High | Adds lacquered paint, road texture relief, sharper and longer shadows, soft shade where things meet, glow, and blurred edges at speed |
+| Medium | Sun shadows, clouds, sky reflections, asphalt that catches the sun, relief from the mod's normal maps on roads, kerbs, walls and buildings |
+| High | Adds normal maps everywhere, cars included, shine on whatever the mod marks as metal, glass or gloss, lacquered paint, road texture relief, sharper and longer shadows, soft shade where things meet, glow, and blurred edges at speed |
 
 If the frame rate drops, the game first lowers the resolution and then switches off the soft shade, glow and blur. The blur also stays off when the system asks for reduced motion.
 
@@ -228,6 +233,6 @@ Each browser simulates its own car and reports its own laps, so races and leader
 ```sh
 npm test                          # formats, physics, laps, lobby server
 node test/bench.ts                # handling figures for three reference cars
-npm run build && npm run test:e2e # whole races of every type in two browsers, the admin page and accounts (needs Chrome)
+npm run build && npm run test:e2e # whole races of every type in two browsers, the admin page, accounts and normal maps (needs Chrome)
 npm run test:sound # renders and measures the sound, and writes samples to test/output (needs Chrome)
 ```

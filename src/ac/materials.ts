@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { decodeBlocks, isDds, parseDds, type Dds } from './dds.ts';
+import { canDecode, decodeBlocks, halve, isDds, parseDds, sampleTexels, type Dds } from './dds.ts';
 import type { Kn5, Kn5Material } from './kn5.ts';
+import { finishOf, GREEN, judgeNormals, mapsOf, PAVED, pavedRoughness, reliefOf, type ReliefLayer } from './surface.ts';
 
 /** `shading`: 0 plain, 1 surfaces react to light and surroundings, 2 adds the costly parts. */
 export interface TextureLimits { maxSize: number; anisotropy: number; shading?: 0 | 1 | 2 }
@@ -20,31 +21,48 @@ export function gpuSupport(gl: WebGL2RenderingContext | WebGLRenderingContext) {
 }
 export type GpuSupport = ReturnType<typeof gpuSupport>;
 
-function ddsTexture(dds: Dds, gpu: GpuSupport, maxSize: number): THREE.Texture {
+/** `even` is for data such as normals: without smaller versions of itself it would glitter in the distance, so it gets them. */
+function ddsTexture(dds: Dds, gpu: GpuSupport, maxSize: number, even = false): THREE.Texture {
   // Dropping the top mips is a free way to fit big mod textures in memory.
   let mips = dds.mips;
   while (mips.length > 1 && Math.max(mips[0]!.width, mips[0]!.height) > maxSize) mips = mips.slice(1);
-  const base = mips[0]!;
+  let base = mips[0]!;
+  const lone = even && mips.length === 1 && Math.max(base.width, base.height) > 64;
+  if (lone && dds.format !== 'rgba' && !canDecode(dds.format)) throw new Error('no mipmaps');
   if (dds.format !== 'rgba') {
     const [family, format] = GPU_FORMATS[dds.format];
-    if (gpu[family] && base.width % 4 === 0 && base.height % 4 === 0) {
+    if (gpu[family] && !lone && base.width % 4 === 0 && base.height % 4 === 0) {
       const t = new THREE.CompressedTexture(mips as never, base.width, base.height, format as THREE.CompressedPixelFormat);
       t.minFilter = mips.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
       return t;
     }
-    if (dds.format === 'bc4' || dds.format === 'bc5' || dds.format === 'bc7') throw new Error(`${dds.format} textures are not supported on this device`);
+    if (!canDecode(dds.format)) throw new Error(`${dds.format} textures are not supported on this device`);
   }
-  const data = dds.format === 'rgba' ? base.data : decodeBlocks(base, dds.format);
-  const t = new THREE.DataTexture(data as Uint8Array<ArrayBuffer>, base.width, base.height, THREE.RGBAFormat);
+  if (dds.format !== 'rgba') base = { ...base, data: decodeBlocks(base, dds.format) };
+  while (even && Math.max(base.width, base.height) > maxSize) base = halve(base);
+  const t = new THREE.DataTexture(base.data as Uint8Array<ArrayBuffer>, base.width, base.height, THREE.RGBAFormat);
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
   return t;
 }
 
+/** 64 x 64 texels of a picture, unsmoothed. */
+function samplePicture(bmp: ImageBitmap) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.imageSmoothingEnabled = false;
+  g.drawImage(bmp, 0, 0, 64, 64);
+  return new Uint8Array(g.getImageData(0, 0, 64, 64).data.buffer);
+}
+const NORMAL_NAME = /norm|nrm|bump|nm\.\w+$|[_-]nm?(?![a-z])/i;
+
+export interface Relief { map: THREE.Texture; /** channels that hold the slopes */ xy: 'rg' | 'ag' }
 /** Decodes textures on demand; ones no material uses are never touched. */
 export class TextureBank {
   private cache = new Map<string, Promise<THREE.Texture | null>>();
+  private extra = new Map<string, Promise<Relief | null>>();
   private load: Loader;
   private gpu: GpuSupport;
   readonly limits: TextureLimits;
@@ -58,23 +76,54 @@ export class TextureBank {
     if (!p) this.cache.set(key, (p = this.decode(name, raw).catch((e) => { console.warn(`Texture ${name}: ${(e as Error).message}`); return null; })));
     return p;
   }
+  /** A texture that holds numbers, such as txMaps. Half size is plenty for these. Tiny ones are placeholders. */
+  data(name: string | undefined) { return this.numbers(name, 4).then((r) => r?.map ?? null); }
+  /** A normal map, or null if the texture is not really one. */
+  relief(name: string) { return this.numbers(name, 8, true); }
+  private numbers(name: string | undefined, least: number, normals = false): Promise<Relief | null> {
+    if (!name) return Promise.resolve(null);
+    const key = `${name.toLowerCase()}|${normals}`;
+    let p = this.extra.get(key);
+    if (!p) this.extra.set(key, (p = this.decodeNumbers(name, least, normals).catch((e) => { console.warn(`Texture ${name}: ${(e as Error).message}`); return null; })));
+    return p;
+  }
+  private async decodeNumbers(name: string, least: number, normals: boolean): Promise<Relief | null> {
+    const data = await this.load(name), size = this.limits.maxSize / 2;
+    if (!data?.length) return null;
+    let xy: Relief['xy'] | null = 'rg', t: THREE.Texture;
+    if (isDds(data)) {
+      const dds = parseDds(data), top = dds.mips[0]!;
+      if (Math.min(top.width, top.height) < least) return null;
+      if (normals) {
+        const px = sampleTexels(dds.mips.find((m) => Math.max(m.width, m.height) <= size) ?? top, dds.format);
+        // Nothing here can look inside BC7, so its name has to do.
+        xy = px ? judgeNormals(px, dds.format === 'bc5') : NORMAL_NAME.test(name) ? 'rg' : null;
+        if (!xy) return null;
+      }
+      t = ddsTexture(dds, this.gpu, size, true);
+    } else {
+      const bmp = await this.picture(data, size), px = normals && Math.min(bmp.width, bmp.height) >= least ? samplePicture(bmp) : null;
+      if (Math.min(bmp.width, bmp.height) < least || (px && !(xy = judgeNormals(px, false)))) { bmp.close(); return null; }
+      t = new THREE.Texture(bmp);
+    }
+    return { map: this.finish(t, name, true), xy };
+  }
+  private async picture(data: Uint8Array, maxSize: number) {
+    const blob = new Blob([data as Uint8Array<ArrayBuffer>]);
+    const opts: ImageBitmapOptions = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
+    const bmp = await createImageBitmap(blob, opts), scale = maxSize / Math.max(bmp.width, bmp.height);
+    if (scale >= 1) return bmp;
+    const small = await createImageBitmap(blob, { ...opts, resizeWidth: Math.max(1, Math.round(bmp.width * scale)), resizeHeight: Math.max(1, Math.round(bmp.height * scale)), resizeQuality: 'medium' });
+    bmp.close();
+    return small;
+  }
   private async decode(name: string, raw: boolean): Promise<THREE.Texture | null> {
     const data = await this.load(name);
     if (!data?.length) return null;
-    let t: THREE.Texture;
-    if (isDds(data)) t = ddsTexture(parseDds(data), this.gpu, this.limits.maxSize);
-    else {
-      const blob = new Blob([data as Uint8Array<ArrayBuffer>]);
-      const opts: ImageBitmapOptions = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
-      let bmp = await createImageBitmap(blob, opts);
-      const scale = this.limits.maxSize / Math.max(bmp.width, bmp.height);
-      if (scale < 1) {
-        const small = await createImageBitmap(blob, { ...opts, resizeWidth: Math.max(1, Math.round(bmp.width * scale)), resizeHeight: Math.max(1, Math.round(bmp.height * scale)), resizeQuality: 'medium' });
-        bmp.close();
-        bmp = small;
-      }
-      t = new THREE.Texture(bmp);
-    }
+    const { maxSize } = this.limits;
+    return this.finish(isDds(data) ? ddsTexture(parseDds(data), this.gpu, maxSize) : new THREE.Texture(await this.picture(data, maxSize)), name, raw);
+  }
+  private finish(t: THREE.Texture, name: string, raw: boolean) {
     t.name = name;
     t.flipY = false;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -83,31 +132,80 @@ export class TextureBank {
     t.needsUpdate = true;
     return t;
   }
-  async dispose() { for (const p of this.cache.values()) (await p)?.dispose(); }
+  async dispose() {
+    for (const p of this.cache.values()) (await p)?.dispose();
+    for (const p of this.extra.values()) (await p)?.map.dispose();
+  }
 }
 
 const HIDDEN_SHADERS = /broken|fakeshadow|fakecarshadow/i;
 export const isHiddenMaterial = (m: Kn5Material | undefined) => !!m && HIDDEN_SHADERS.test(m.shader);
+
+type Shader = THREE.WebGLProgramParametersWithUniforms;
+/** Adds an edit of the shader on top of earlier ones. `key` must tell apart whatever changes its text. */
+function extend(mat: THREE.Material, key: string, edit: (shader: Shader) => void) {
+  const before = mat.onBeforeCompile, was = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (shader, renderer) => { before.call(mat, shader, renderer); edit(shader); };
+  mat.customProgramCacheKey = () => `${was}|${key}`;
+}
+const setUniforms = (shader: Shader, uniforms: Record<string, unknown>) => { for (const [k, v] of Object.entries(uniforms)) shader.uniforms[k] = { value: v }; };
 
 /**
  * AC blends its detail layers in gamma space. Layer textures are therefore sampled raw and the
  * combined value is converted once, which matches the original look and costs one pow().
  */
 function patch(mat: THREE.Material, uniforms: Record<string, unknown>, decl: string, body: string, key: string) {
-  mat.onBeforeCompile = (shader) => {
-    for (const [k, v] of Object.entries(uniforms)) shader.uniforms[k] = { value: v };
+  extend(mat, key, (shader) => {
+    setUniforms(shader, uniforms);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${decl}`)
       .replace('#include <map_fragment>', `#include <map_fragment>\n${body}`);
-  };
-  mat.customProgramCacheKey = () => key;
+  });
+}
+
+/**
+ * Normal maps. AC's are drawn for DirectX: green points down the picture, which is where v grows in a KN5 (v = 0 is the top row).
+ * three.js takes green as "towards larger v" as well, and without its usual flip on upload the two agree, so nothing is
+ * inverted here. Directions come from how the UVs run across the screen, so the tangents in the file are not needed.
+ */
+export function addRelief(mat: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial, layers: (ReliefLayer & Relief)[]) {
+  const [one, two] = layers;
+  if (!one) return;
+  mat.normalMap = one.map;
+  extend(mat, `relief-${one.xy}-${two?.xy}`, (shader) => {
+    setUniforms(shader, { relief1: new THREE.Vector2(one.uv, one.strength), relief2: new THREE.Vector2(two?.uv, two?.strength), reliefMap2: two?.map ?? null });
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nuniform vec2 relief1;${two ? ' uniform vec2 relief2; uniform sampler2D reliefMap2;' : ''}`)
+      // Depth follows from the slopes, which suits every format, and never drops to where a wall would face away from its own light.
+      .replace('#include <normal_fragment_maps>', `vec2 slope = (texture2D(normalMap, vNormalMapUv * relief1.x).${one.xy} * 2.0 - 1.0) * relief1.y;
+        ${two ? `slope += (texture2D(reliefMap2, vNormalMapUv * relief2.x).${two.xy} * 2.0 - 1.0) * relief2.y;` : ''}
+        slope *= normalScale;
+        normal = normalize(tbn * vec3(slope, sqrt(max(1.0 - dot(slope, slope), 0.12))));`);
+  });
+}
+
+/** txMaps, which only ever takes shine away. `dull` is the roughness that comes with no reflection (x) and no gloss (y). */
+function addMaps(mat: THREE.MeshStandardMaterial, maps: THREE.Texture, dull: THREE.Vector2) {
+  extend(mat, 'maps', (shader) => {
+    setUniforms(shader, { txMaps: maps, mapsDull: dull });
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D txMaps; uniform vec2 mapsDull;')
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        vec3 acMaps = texture2D(txMaps, vMapUv).rgb;
+        roughnessFactor = min(roughnessFactor + dot(vec2(1.0) - acMaps.bg, mapsDull), max(roughnessFactor, 0.95));`)
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= acMaps.b;')
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        float acShine = mix(0.2, 1.0, max(acMaps.r, acMaps.b));
+        material.specularColor *= acShine; material.specularColorBlended *= acShine; material.specularF90 *= acShine;
+        #ifdef USE_CLEARCOAT
+        material.clearcoat *= sqrt(acMaps.b);
+        #endif`);
+  });
 }
 
 /** Runs on top of any earlier patch: broad patches of lighter and darker ground, so tiled textures stop showing their grid. */
 function weather(mat: THREE.Material, strength: number) {
-  const before = mat.onBeforeCompile, key = mat.customProgramCacheKey();
-  mat.onBeforeCompile = (shader, renderer) => {
-    before.call(mat, shader, renderer);
+  extend(mat, `weather${strength}`, (shader) => {
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
@@ -117,10 +215,8 @@ function weather(mat: THREE.Material, strength: number) {
         return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
       diffuseColor.rgb *= 1.0 + ${strength.toFixed(2)} * (gNoise(vGround * 0.035) + gNoise(vGround * 0.13) * 0.6 + gNoise(vGround * 0.6) * 0.3 - 0.95);`);
-  };
-  mat.customProgramCacheKey = () => `${key}|weather${strength}`;
+  });
 }
-const PAVED = /asph|tarmac|road|track|concrete|pit_?lane|runoff/i, GREEN = /grass|terrain|ground|field|sand|gravel|dirt/i;
 
 export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, use: 'track' | 'car', transparentMesh: boolean): Promise<THREE.Material> {
   const src = kn5.materials[index];
@@ -128,7 +224,9 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
   const p = src.props, s = src.samplers;
   const cutout = src.alphaTested || src.blend === 2 || /tree|grass$/i.test(src.shader);
   const blend = !cutout && (src.blend === 1 || transparentMesh);
-  const map = await bank.get(s.txDiffuse);
+  const shading = bank.limits.shading ?? 0;
+  const [map, ...found] = await Promise.all([bank.get(s.txDiffuse), ...reliefOf(src, use, shading).map((l) => bank.relief(l.name).then((r) => r && { ...l, ...r }))]);
+  const relief = found.filter((l) => l !== null);
   const level = THREE.MathUtils.clamp(((p.ksAmbient ?? 0.4) + (p.ksDiffuse ?? 0.4)) * 1.15, 0.45, 1.15);
   const common = {
     name: src.name, map, color: new THREE.Color().setScalar(map ? level : 0.5 * level),
@@ -137,16 +235,21 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
     polygonOffset: blend, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   };
   let mat: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
-  const shading = bank.limits.shading ?? 0, ground = !cutout && !blend && map ? `${src.name} ${s.txDiffuse}` : '';
-  const paved = use === 'track' && PAVED.test(ground) && !GREEN.test(ground);
-  if (use === 'track' && !(paved && shading)) mat = new THREE.MeshLambertMaterial(common);
+  const ground = !cutout && !blend && map ? `${src.name} ${s.txDiffuse}` : '';
+  const dull = new THREE.Vector2(0.3, 0.3), finish = use === 'track' && shading === 2 && map ? finishOf(src) : null;
+  const paved = use === 'track' && PAVED.test(ground) && !GREEN.test(ground) && (!finish || finish.kind === 'paint');
+  if (finish && !paved) {
+    const f0 = Math.sqrt(finish.facing);
+    mat = new THREE.MeshPhysicalMaterial({ ...common, roughness: finish.roughness, metalness: finish.metalness, specularIntensity: finish.shine, ior: (1 + f0) / (1 - f0) });
+  } else if (use === 'track' && !(paved && shading)) mat = new THREE.MeshLambertMaterial(common);
   else if (use === 'track') {
     // Asphalt: dull from above, but it catches the sun and the sky at the low angles a driver sees.
-    mat = new THREE.MeshStandardMaterial({ ...common, roughness: 0.66, metalness: 0, bumpMap: shading === 2 ? map : null, bumpScale: 1.6 });
+    mat = new THREE.MeshStandardMaterial({ ...common, roughness: pavedRoughness(src), metalness: 0, bumpMap: shading === 2 && !relief.length ? map : null, bumpScale: 1.6 });
     mat.color.multiplyScalar(0.72);
   } else {
     const shiny = THREE.MathUtils.clamp(p.fresnelMaxLevel ?? (/reflection|multimap|windscreen/i.test(src.shader) ? 0.4 : 0), 0, 1);
     const gloss = THREE.MathUtils.clamp((p.ksSpecularEXP ?? 10) / 250, 0, 1);
+    dull.set(shiny * 0.6, gloss * 0.25);
     const surface = { ...common, roughness: THREE.MathUtils.clamp(0.85 - shiny * 0.6 - gloss * 0.25, 0.08, 0.95), metalness: shiny > 0.8 ? 0.6 : shiny * 0.25 };
     // Paint is a coloured layer under clear lacquer, which gives it the sharp second reflection.
     const lacquer = shading === 2 && !blend && !cutout && shiny >= 0.2 && shiny <= 0.8;
@@ -174,6 +277,9 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
       // Undo the alpha test/blend side of the diffuse alpha: in AC it masks where the detail (usually paint) shows.
       `{ float a = texture2D(map, vMapUv).a; diffuseColor.rgb *= pow(mix(texture2D(txDetail, vMapUv * detailMult).rgb, vec3(1.0), a), vec3(2.2)); }`, 'detail');
   }
+  addRelief(mat, relief);
+  const maps = mat instanceof THREE.MeshStandardMaterial && map ? await bank.data(mapsOf(src, shading)) : null;
+  if (maps) addMaps(mat as THREE.MeshStandardMaterial, maps, dull);
   if (use === 'track' && shading && (paved || GREEN.test(ground))) weather(mat, paved ? 0.16 : 0.34);
   return mat;
 }

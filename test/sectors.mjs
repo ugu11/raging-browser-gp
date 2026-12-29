@@ -100,7 +100,8 @@ try {
   await phone.waitForTimeout(400);
   await fits(phone, ['.pedals', '.stick', '.dash', '.taps', '.map', '.board']);
   await phone.screenshot({ path: `${out}/sectors-portrait.png` });
-  await phone.evaluate(() => { for (const id of ['leftRow', 'limitsRow', 'penaltyRow']) { const e = document.querySelector(`[data-id=${id}]`); Object.defineProperty(e, 'hidden', { set() {} }); e.removeAttribute('hidden'); e.lastElementChild.textContent = '0:00'; } });
+  // Those rows are for races, which show no records.
+  await phone.evaluate(() => { for (const id of ['worldRow', 'carRow']) document.querySelector(`[data-id=${id}]`).hidden = true; for (const id of ['leftRow', 'limitsRow', 'penaltyRow']) { const e = document.querySelector(`[data-id=${id}]`); Object.defineProperty(e, 'hidden', { set() {} }); e.removeAttribute('hidden'); e.lastElementChild.textContent = '0:00'; } });
   await fits(phone, ['.map', '.pedals']);
   await phone.setViewportSize({ width: 844, height: 390 });
   await phone.waitForTimeout(400);

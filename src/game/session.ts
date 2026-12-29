@@ -20,6 +20,7 @@ import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
 import { RacingLine } from './racing-line.ts';
 import { Rain } from './rain.ts';
 import { RemoteCar, RESET_GRACE } from './remote.ts';
+import { sectorLines, SectorBar, Sectors } from './sectors.ts';
 import { SkidMarks } from './skid.ts';
 import { placeSound, Sound } from './audio.ts';
 import type { Stage } from './stage.ts';
@@ -88,7 +89,7 @@ export class RaceSession {
   /** The driver switched the racing line on or off with a key. */
   onLine: ((on: boolean) => void) | null = null;
   /** The fastest valid lap so far, in seconds. Not called where track limits are off, because any lap would count. */
-  onBest: ((lap: number, trace: LapTrace | null) => void) | null = null;
+  onBest: ((lap: number, trace: LapTrace | null, sectors?: number[]) => void) | null = null;
   /** This driver's best lap here with this car, also from earlier days. Null until there is one. */
   personal: LapTrace | null = null;
   /** `personal` was just beaten. */
@@ -97,6 +98,10 @@ export class RaceSession {
   readonly hot: boolean;
   private recorder = new LapRecorder();
   private delta = new Delta();
+  /** Not in a drift event, nor where nothing marks how far round a car is. */
+  private sectors: Sectors | null = null;
+  private sectorBar: SectorBar | null = null;
+  private remembered: LapTrace | null = null;
   /** Points of a drift run that was just finished. */
   onRun: ((points: number) => void) | null = null;
   private accumulator = 0;
@@ -154,6 +159,8 @@ export class RaceSession {
       this.drift = new Drift(track, this.tracker, this.limits, this.hud);
       if (this.drift.zones) stage.scene.add(this.drift.zones);
     }
+    const lines = drift ? null : sectorLines(track);
+    if (lines) { this.sectors = new Sectors(track, lines); this.sectorBar = new SectorBar(this.hud, lines.length + 1); }
     this.sound = new Sound(volume);
     this.input = new Input((a) => {
       if (a === 'menu') onMenu();
@@ -193,6 +200,8 @@ export class RaceSession {
     this.hud.note(`Racing line ${on ? 'on' : 'off'}`, 1.2);
     this.onLine?.(on);
   }
+  /** The best sectors on the leaderboard. Laps that could not go on it are not compared with it. */
+  setSectorRecord(sectors: number[] | undefined) { if (!this.me.setup && this.link?.limits !== false) this.sectors?.setRecord(sectors); }
   setVolume(v: number) { this.sound.setVolume(v); }
   receive(slot: number, s: CarState) {
     const r = this.remotes.get(slot);
@@ -272,10 +281,13 @@ export class RaceSession {
       if (limits.note) { this.hud.note(limits.note, 2.5); limits.note = ''; }
       if (this.drift && (!tracker.finished || lap !== null)) this.drift.step(car, car.impact > hit ? car.impact : 0, STEP);
       const trace = this.drift ? null : this.recorder.step(tracker.timed ? tracker.lapStart : null, this.time, car.position, car.rotation, tracker.finished ? 1 : tracker.progress - tracker.laps);
+      this.sectors?.step(tracker, this.time, lap);
       if (lap !== null) this.lapDone(lap, trace);
       this.airborne = car.grounded ? 0 : this.airborne + STEP;
       if (this.airborne > 3.5) this.reset(); // fell off the world
     }
+    if (this.personal !== this.remembered) { this.remembered = this.personal; if (this.personal) this.sectors?.remember(this.personal); }
+    if (this.sectors) this.sectorBar!.show(this.sectors.shown(tracker, this.time));
     const f = this.accumulator / STEP;
     this.pos.lerpVectors(car.previousPosition, car.position, f);
     this.rot.slerpQuaternions(car.previousRotation, car.rotation, f);
@@ -339,7 +351,7 @@ export class RaceSession {
     this.delta.finish(lap, this.personal);
     if (tracker.finished) this.hud.note(this.qualifying ? 'Qualifying done. Waiting for the others' : link ? 'Finished. Waiting for the others' : 'Finished');
     else if (lap === best && tracker.lapsValid.filter(Boolean).length > 1) this.hud.note('Best lap', 2.5);
-    if (lap === best && tracker.lapsValid.at(-1) && link?.limits !== false) this.onBest?.(lap, trace);
+    if (lap === best && tracker.lapsValid.at(-1) && link?.limits !== false) this.onBest?.(lap, trace, this.sectors?.lap);
     if (trace && tracker.lapsValid.at(-1) && link?.limits !== false && lap < (this.personal?.time ?? Infinity)) { this.personal = trace; this.onPersonal?.(trace); }
     link?.lap(tracker.laps, best, tracker.lapTimes.reduce((a, b) => a + b, 0), tracker.finished, this.limits.penalty);
   }

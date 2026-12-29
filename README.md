@@ -143,6 +143,8 @@ Drivers can create an account with a name and a password. While they are signed 
 
 `/leaderboard` lists the record of every track, and can be narrowed to a track, a car or both. The address keeps the choice, so you can share it. It shows up to 200 tracks, in alphabetical order. The server remembers what it read and only reads again where a time changed; changes made by hand in the Firebase console show after an hour, or a restart.
 
+While you drive, the lap is split into sectors: at the timing lines the track brings along, or else into three equal parts. Each turns purple (REC) when it is faster than anyone's on the leaderboard, green (PB) when it is your own best with that car, and yellow, with the time lost, when it is slower. Sectors of an invalid lap have no colour, and neither laps with a setup nor races without track limits are compared with the leaderboard.
+
 Accounts and times are kept in Firestore. To turn them on:
 
 1. In the [Firebase console](https://console.firebase.google.com) create a project. Analytics is not needed.

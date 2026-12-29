@@ -142,12 +142,14 @@ export class App {
   signedIn() { this.open(null); this.say(`Welcome, ${this.driver}`); }
   async signOut() { const done = account.signOut(); this.open(null); await done; }
   showBoard(t: TrackChoice) { this.boardTrack = t; this.open('board'); }
-  private async saveLap(track: TrackChoice, car: CarChoice, lap: number, trace: LapTrace | null) {
+  private async saveLap(track: TrackChoice, car: CarChoice, lap: number, trace: LapTrace | null, sectors?: number[]) {
     if (!this.driver) return;
+    const session = this.session;
     try {
-      const r = await account.addTime({ track, car: car.name, carKey: car.key, time: Math.round(lap * 1000), lap: trace ? String(trace) : undefined });
       if (r.rank === 1 && r.improved) this.say(`${clock(r.time / 1000)} saved. A new world record on ${track.name}`);
       else if (r.improved) this.say(`${clock(r.time / 1000)} saved. You are number ${r.rank} on ${track.name}`);
+      const r = await account.addTime({ track, car: car.name, carKey: car.key, time: Math.round(lap * 1000), lap: trace ? String(trace) : undefined, sectors });
+      if (r.improved && session) void this.sectorRecord(track, session);
       else if (r.car?.improved) this.say(`${clock(r.car.time / 1000)} saved. You are number ${r.car.rank} on ${track.name} with this car`);
       if (r.improved || r.car?.improved) await this.readRecords().catch(() => {});
     } catch (e) { this.say(`Lap not saved. ${(e as Error).message}`); }
@@ -170,6 +172,10 @@ export class App {
     }
   }
   private readRecords: () => Promise<boolean> = async () => false;
+  /** Nobody waits for these: without them no sector is purple. */
+  private async sectorRecord(track: TrackChoice, session: RaceSession) {
+    if (account.enabled) await account.board(track).then((b) => session.setSectorRecord(b.sectors), () => {});
+  }
 
   // Preferences ---------------------------------------------------------------------------------
   setName(name: string) { this.saved.name = name.slice(0, 20); this.save(); this.changed(); }
@@ -347,8 +353,9 @@ export class App {
       this.session.onLine = (on) => { this.saved.racingLine = on; this.save(); this.changed(); };
       const mine = drivers.find((d) => d.me)!;
       // Times would not compare while cars can drive in two ways.
-      if (!mine.car.setup) this.session.onBest = (lap, trace) => void this.saveLap(choice, mine.car, lap, trace);
+      if (!mine.car.setup) this.session.onBest = (lap, trace, sectors) => void this.saveLap(choice, mine.car, lap, trace, sectors);
       const session = this.session;
+      if (!mine.car.setup && !session.drift) void this.sectorRecord(choice, session);
       session.onPersonal = (lap) => void keepLap(choice, mine.car, lap);
       void bestLap(choice, mine.car).then((lap) => { if (lap && lap.time < (session.personal?.time ?? Infinity)) session.personal = lap; });
       void this.followRecords(session, choice, mine.car);

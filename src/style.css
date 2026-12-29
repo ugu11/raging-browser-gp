@@ -133,6 +133,8 @@ progress::-webkit-progress-bar { background: #3a4147; } progress::-webkit-progre
 .timing .record { font-size: 15px; } .timing .record b { font-size: 18px; }
 .timing [data-id=worldRow] { margin-top: 7px; }
 .timing .record i { font-style: normal; font-weight: 600; display: inline-block; vertical-align: bottom; max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.delta { left: 50%; top: 18px; translate: -50% 0; min-width: 128px; padding: 2px 14px 4px; border-radius: 6px; background: rgb(20 24 27 / .7); font-size: 34px; font-weight: 700; line-height: 1.15; text-align: center; text-shadow: none; }
+.delta[data-state=ahead] { background: #0f7a45; } .delta[data-state=behind] { background: #b3261a; }
 .map { right: 24px; bottom: 20px; width: 190px; height: 190px; }
 .dash { left: 50%; bottom: 24px; translate: -50% 0; display: flex; align-items: end; gap: 18px; }
 .gear { font-size: 88px; line-height: .78; min-width: 54px; text-align: center; }
@@ -184,10 +186,12 @@ progress::-webkit-progress-bar { background: #3a4147; } progress::-webkit-progre
 .touching .dash { bottom: 26px; gap: 10px; } .touching .gear { font-size: 60px; min-width: 38px; } .touching .dash p b { font-size: 34px; min-width: 56px; } .touching .revs { width: 130px; }
 .touching .net { left: 50%; translate: -50% 0; bottom: 4px; font-size: 12px; }
 .touching .note { font-size: 22px; }
+.touching .delta { top: 58px; min-width: 92px; font-size: 24px; padding: 1px 10px 3px; }
 .touching:has(.drift:not([hidden])) .note { top: 36%; }
 .touching .drift { top: 58px; min-width: 190px; padding: 4px 12px 6px; } .touching .drift .chain { font-size: 30px; } .touching .drift .chain i { font-size: 20px; } .touching .drift .say { font-size: 14px; } .touching .drift .angle { height: 5px; margin: 4px 0 2px; }
 @media (orientation: portrait) {
   .touching .drift { top: 24%; left: var(--edge); translate: none; }
+  .touching .delta { top: 24%; }
   .touching .map { left: auto; right: var(--edge); top: 190px; }
   .touching .dash { bottom: 270px; }
   .touching .taps { top: auto; bottom: 350px; }

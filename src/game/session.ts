@@ -13,6 +13,7 @@ import { clock, Hud, pointsText, type Standing } from './hud.ts';
 import type { Wheel } from './devices.ts';
 import { Grass, GRASS, lawnOf } from './grass.ts';
 import { Input } from './input.ts';
+import { Delta } from './delta.ts';
 import { LapRecorder, type LapTrace } from './lap-trace.ts';
 import { helpFor } from './help.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
@@ -95,6 +96,7 @@ export class RaceSession {
   /** Alone against the clock, in practice or qualifying: the only place for records and ghosts. */
   readonly hot: boolean;
   private recorder = new LapRecorder();
+  private delta = new Delta();
   /** Points of a drift run that was just finished. */
   onRun: ((points: number) => void) | null = null;
   private accumulator = 0;
@@ -294,6 +296,8 @@ export class RaceSession {
     if ((this.lodTimer += dt) > 0.25) { this.lodTimer = 0; track.updateLods(this.stage.camera.position); }
 
     if (this.started && this.startedAt !== null) this.pace.add(tracker.progress, (now - this.startedAt) / 1000 - this.delay - this.accumulator, tracker.finished);
+    // Timing gates, on tracks without a line, are too coarse for hundredths.
+    if (!this.drift) this.hud.delta(this.delta.update(this.personal, this.started && tracker.timed && !tracker.finished ? this.time - tracker.lapStart : null, tracker.progress - tracker.laps, dt), this.track.spline ? 2 : 1);
     this.guide?.update(tracker.s, Math.max(0, speed));
     this.hud.frame(speed, car.rpm, car.specs.maxRpm, car.gear, this.air.tow);
     const standings: Standing[] = [{ name: this.me.name, me: true, rank: this.drift ? this.drift.score.live : this.qualifying ? quick(tracker.best, tracker.progress) : !this.rally ? tracker.progress : this.started ? 0 : -1e6 - 1, x: this.pos.x, z: this.pos.z, done: tracker.finished, offline: false, gap: this.drift ? pointsText(this.drift.score.live) : '' }];
@@ -332,6 +336,7 @@ export class RaceSession {
   private lapDone(lap: number, trace: LapTrace | null) {
     if (this.drift) return this.runDone(this.drift);
     const { tracker, link } = this, best = tracker.best;
+    this.delta.finish(lap, this.personal);
     if (tracker.finished) this.hud.note(this.qualifying ? 'Qualifying done. Waiting for the others' : link ? 'Finished. Waiting for the others' : 'Finished');
     else if (lap === best && tracker.lapsValid.filter(Boolean).length > 1) this.hud.note('Best lap', 2.5);
     if (lap === best && tracker.lapsValid.at(-1) && link?.limits !== false) this.onBest?.(lap, trace);

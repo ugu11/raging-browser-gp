@@ -1,4 +1,5 @@
 import { readAcd } from './acd.ts';
+import { readChassis, readPower } from './chassis.ts';
 import type { SourceFile } from './archive.ts';
 import { readBank, wavOf } from './bank.ts';
 import { classOf } from './class.ts';
@@ -132,19 +133,19 @@ async function buildCar(id: string, list: SourceFile[], warn: (msg: string) => v
 }
 
 /** The data files a car's figures come from. */
-const FIGURES = ['car', 'engine', 'drivetrain', 'tyres', 'suspensions', 'brakes'];
+const FIGURES = ['car', 'engine', 'drivetrain', 'tyres', 'suspensions', 'brakes', 'aero'];
 /** Lets the figures be read out of a packed data file. Nothing of it is kept or sent on. */
 async function unpackData(id: string, files: Files, main: string, warn: (msg: string) => void) {
   const packed = files.get('data.acd');
   if (!packed || files.get('data/car.ini')) return;
   const banks = files.list.map((f) => /^sfx\/([^/]+)\.bank$/i.exec(f.path)?.[1]).filter((n) => n !== undefined);
-  const data = readAcd(await bytes(packed), [id, main.replace(/\.kn5$/i, ''), ...banks], (n) => FIGURES.some((f) => n === `${f}.ini`));
+  const data = readAcd(await bytes(packed), [id, main.replace(/\.kn5$/i, ''), ...banks], (n) => n.endsWith('.lut') || FIGURES.some((f) => n === `${f}.ini`));
   if (data) for (const [name, d] of data) files.add(`data/${name}`, d);
   else warn('its physics data is locked, or its folder was renamed, so it drives like a typical car of its type');
 }
 
 async function carSpecs(id: string, files: Files, ui: Record<string, any>): Promise<CarSpecs> {
-  const [car, engine, drivetrain, tyres, suspension, brakes] = await Promise.all(FIGURES.map((n) => files.ini(`data/${n}.ini`))) as [Ini, Ini, Ini, Ini, Ini, Ini];
+  const [car, engine, drivetrain, tyres, suspension, brakes, aero] = await Promise.all(FIGURES.map((n) => files.ini(`data/${n}.ini`))) as [Ini, Ini, Ini, Ini, Ini, Ini, Ini];
   const s = ui.specs ?? {};
   const clamp = (v: number | undefined, lo: number, hi: number, d: number) => (v && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
   const weight = num(car.BASIC?.TOTALMASS) ?? num(s.weight), mass = clamp(weight, 300, 8000, 1300);
@@ -200,18 +201,21 @@ async function carSpecs(id: string, files: Files, ui: Record<string, any>): Prom
     turbo: sane(Object.entries(engine).reduce((sum, [k, t]) => sum + (/^TURBO_\d+$/.test(k) ? Math.min(num(t.MAX_BOOST) ?? 0, num(t.WASTEGATE) || 9) : 0), 0), 0.1, 5),
   };
   for (const [k, v] of Object.entries(more)) if (v !== undefined) specs[k as keyof typeof more] = v;
+  const rf = num(tyres.FRONT?.RADIUS), rr = num(tyres.REAR?.RADIUS);
+  if (rf && rr) specs.wheelRadius = [rf, rr];
+  // BASEY is the wheel centre's height relative to the centre of gravity.
+  const baseY = num(suspension.FRONT?.BASEY);
+  if (rf && baseY !== undefined && baseY < 0.2 && baseY > -0.6) specs.cgHeight = Math.min(0.8, Math.max(0.2, rf - baseY));
   specs.class = classOf(specs, { id, name: String(ui.name ?? ''), tags: Array.isArray(ui.tags) ? ui.tags.join(' | ') : '', class: String(ui.class ?? ''), year: num(ui.year), unweighed: !weight });
+  const data = { suspension, tyre: frontTyre, brakes, aero, engine, table: async (n: string) => { const f = files.get(`data/${n}`); return f && decodeText(await bytes(f)); } };
+  Object.assign(specs, await readChassis(data, specs));
+  if (!specs.powerCurve) { const own = await readPower(data); if (own) specs.powerCurve = own; }
   const sound = readEngine(id, ui, engine);
   if (sound) specs.engine = sound;
   const eye = vec(car.GRAPHICS?.DRIVEREYES);
   const offset = vec(car.BASIC?.GRAPHICS_OFFSET);
   // DRIVEREYES is relative to the centre of gravity; subtracting the offset puts it in model space.
   if (eye.length === 3 && eye[1]) specs.eye = [eye[0]! - (offset[0] ?? 0), eye[1]! - (offset[1] ?? 0), eye[2]! - (offset[2] ?? 0)];
-  const rf = num(tyres.FRONT?.RADIUS), rr = num(tyres.REAR?.RADIUS);
-  if (rf && rr) specs.wheelRadius = [rf, rr];
-  // BASEY is the wheel centre's height relative to the centre of gravity.
-  const baseY = num(suspension.FRONT?.BASEY);
-  if (rf && baseY !== undefined && baseY < 0.2 && baseY > -0.6) specs.cgHeight = Math.min(0.8, Math.max(0.2, rf - baseY));
   return specs;
 }
 

@@ -52,6 +52,22 @@ export interface CarSpecs {
   toe?: number;
   /** Turbo pressure, bar. */
   turbo?: number;
+  /** Revs at which the turbo gives all it has, how steeply it gets there, and how quickly it follows the pedal, 1/s. */
+  spool?: [rpm: number, gamma: number, rate: number];
+  /** What its wings press down with, newtons per (m/s)², and the front axle's part of it. */
+  aero?: [down: number, front: number];
+  /** Front axle's part of the weight that moves across in a corner, from springs and anti-roll bars. */
+  rollFront?: number;
+  /** How little a tyre's friction drops as load comes on: 1 not at all, 0.7 a lot. */
+  loadGrip?: number;
+  /** What tyres have left of their grip well past the angle they hold best at. */
+  falloff?: number;
+  /** How quickly the body follows on its springs, rad/s, and how well dampers settle it, 1 being without overshoot. */
+  spring?: [rate: number, damping: number];
+  /** Degrees the body leans per g, sideways and forwards. */
+  lean?: [roll: number, dive: number];
+  /** What the brakes can do as a share of what the tyres hold. */
+  brakes?: number;
   class?: CarClass;
   /** Cars imported before there were classes have this instead; see `classOf`. */
   race?: boolean;

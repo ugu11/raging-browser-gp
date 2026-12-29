@@ -76,7 +76,7 @@ const races = {
     await b.getByText(/You start in \d+ s/).waitFor();
     await b.screenshot({ path: `${out}/rally-wait.png` });
     await b.waitForFunction(() => app.session.started);
-    const line = await b.evaluate(() => { const s = app.session; return Math.abs(s.tracker.s - s.track.spline.locate(...s.track.spawns[0].position.toArray()).s); });
+    const line = await b.evaluate(() => { const s = app.session; const d = Math.abs(s.tracker.s - s.track.spline.locate(...s.track.spawns[0].position.toArray()).s); return Math.min(d, s.track.spline.length - d); });
     assert.ok(line < 60, 'sets off from the front of the grid');
     // Bo is behind on the road and ahead on time.
     await b.locator('.board li').first().filter({ hasText: 'Bo' }).waitFor();

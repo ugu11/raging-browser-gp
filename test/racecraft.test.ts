@@ -1,3 +1,4 @@
+import type { CarSpecs } from '../src/ac/pack.ts';
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { loadCar } from '../src/ac/car.ts';
@@ -7,6 +8,7 @@ import { buildBuiltinCar, buildBuiltinTrack } from '../src/builtin.ts';
 import { airAround } from '../src/game/air.ts';
 import type { Body } from '../src/game/collision.ts';
 import { gapText, gapTo, Pace, stageGapText } from '../src/game/gaps.ts';
+import { helpFor } from '../src/game/help.ts';
 import { CarPhysics, STEP } from '../src/game/physics.ts';
 import { racingPath, RacingLine } from '../src/game/racing-line.ts';
 import { CARS, shape, spawn, until } from './bench.ts';
@@ -95,6 +97,17 @@ describe('time gaps', () => {
   });
 });
 
+/** Cars whose mods say how they are made, which therefore get less help. */
+const OWN: [string, Partial<CarSpecs>][] = [
+  ['a real rally mod', { mass: 1390, power: 373e3, topSpeed: 55.6, drive: 'AWD', gears: 5, maxRpm: 7300, grip: 1.116, frontWeight: 0.53, cgHeight: 0.47, rollFront: 0.437, loadGrip: 0.7, falloff: 0.88, spring: [10.8, 1.39], aero: [0.378, 0.25], class: 'sports' }],
+  ['a nose-heavy saloon', { power: 260e3, frontWeight: 0.57, cgHeight: 0.55, grip: 1.2, rollFront: 0.62, loadGrip: 0.82, falloff: 0.94, spring: [9.5, 0.55], aero: [0.1, 0.4], class: 'sports' }],
+  ['a mid-engined car', { power: 330e3, frontWeight: 0.41, cgHeight: 0.43, grip: 1.3, rollFront: 0.55, loadGrip: 0.85, falloff: 0.82, spring: [14, 0.7], aero: [0.5, 0.4], class: 'sports' }],
+  ['an old tail-happy car', { power: 200e3, topSpeed: 65, frontWeight: 0.52, cgHeight: 0.52, grip: 1.05, rollFront: 0.4, loadGrip: 0.85, falloff: 0.96, spring: [8.5, 0.45], aero: [0, 0.5], class: 'sports' }],
+  ['a GT car with its own figures', { class: 'gt', mass: 1300, power: 395e3, frontWeight: 0.45, rollFront: 0.4, loadGrip: 0.8, falloff: 0.75, spring: [22, 0.9], aero: [2.6, 0.38] }],
+];
+/** With the help the game gives it. */
+const drivenBy = (specs: Partial<CarSpecs>, ground: Collider) => { const s = { ...model.specs, ...specs }; return new CarPhysics(model.shape, s, ground, null, helpFor(model.shape, s)); };
+
 describe('racing line', () => {
   const ability = () => new CarPhysics(model.shape, model.specs, track.collider).ability;
   it('stays on the road, cuts the corners and is faster than the middle', () => {
@@ -133,8 +146,8 @@ describe('racing line', () => {
     }
     return { t, off, worst, gone };
   };
-  it.each([['the starter car', {}], ['a GT car', { class: 'gt', mass: 1300, power: 395e3 }], ['a prototype', { class: 'prototype', mass: 930, power: 447e3, topSpeed: 91 }], ['a formula car', { class: 'formula', mass: 740, power: 634e3, topSpeed: 94 }]] as const)('gives speeds a keyboard driver can hold: following it and its colours laps cleanly in %s', (_, specs) => {
-    const car = new CarPhysics(model.shape, { ...model.specs, ...specs }, track.collider), p = racingPath(track.spline!, car.ability), { t, off, worst, gone } = follow(car, p);
+  it.each([['the starter car', {}], ['a GT car', { class: 'gt', mass: 1300, power: 395e3 }], ['a prototype', { class: 'prototype', mass: 930, power: 447e3, topSpeed: 91 }], ['a formula car', { class: 'formula', mass: 740, power: 634e3, topSpeed: 94 }], ...OWN] as [string, Partial<CarSpecs>][])('gives speeds a keyboard driver can hold: following it and its colours laps cleanly in %s', (_, specs) => {
+    const car = drivenBy(specs, track.collider), p = racingPath(track.spline!, car.ability), { t, off, worst, gone } = follow(car, p);
     console.log(`lap on the line ${t.toFixed(1)} s, furthest from it ${worst.toFixed(1)} m`);
     expect(gone).toBeGreaterThanOrEqual(p.length);
     expect(off).toBe(0);
@@ -149,8 +162,8 @@ describe('racing line', () => {
     },
   });
   const gravel: Surface = { kind: 'sand', grip: 0.9, drag: 0.03, valid: true };
-  it.each([['the starter car', {}], ['a rally car', { class: 'sports', mass: 1280, power: 200e3, topSpeed: 64, drive: 'AWD' }], ['a GT car', { class: 'gt', mass: 1300, power: 395e3 }]] as const)('gives speeds that also hold on gravel, in %s', (_, specs) => {
-    const ground = resurfaced(gravel), car = new CarPhysics(model.shape, { ...model.specs, ...specs }, ground), p = racingPath(track.spline!, car.ability, ground);
+  it.each([['the starter car', {}], ['a rally car', { class: 'sports', mass: 1280, power: 200e3, topSpeed: 64, drive: 'AWD' }], ['a GT car', { class: 'gt', mass: 1300, power: 395e3 }], ...OWN] as [string, Partial<CarSpecs>][])('gives speeds that also hold on gravel, in %s', (_, specs) => {
+    const ground = resurfaced(gravel), car = drivenBy(specs, ground), p = racingPath(track.spline!, car.ability, ground);
     const { t, off, worst, gone } = follow(car, p);
     console.log(`lap on the line on gravel ${t.toFixed(1)} s, furthest from it ${worst.toFixed(1)} m`);
     expect(gone).toBeGreaterThanOrEqual(p.length);

@@ -81,18 +81,33 @@ export const characterOf = (car: Figures): Character => CLASSES[classOf(car)];
 const within = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 /** The figures of a class fitted to one car, with the mod's own where it has them. */
 export function handlingOf(car: CarSpecs, wheelbase: number) {
-  const c = characterOf(car), ratio = car.power / car.mass;
+  const c = characterOf(car), ratio = car.power / car.mass, front = car.frontWeight ?? (car.drive === 'FWD' ? 0.6 : car.drive === 'AWD' ? 0.54 : 0.48);
+  /** What the mod says, as far from the usual as its class allows. Racing cars stay close to each other. */
+  const near = (v: number | undefined, usual: number, road: [number, number], raced: number) => (v === undefined ? usual : c.race ? within(v, usual * (1 - raced), usual * (1 + raced)) : within(v, ...road));
   // Mods can shade the character of their class, not leave it.
   const box = car.yawInertia ? within(car.yawInertia, c.yaw * 0.85, c.yaw * 1.15) : c.yaw * within(wheelbase / c.wheelbase, 0.75, 1.3);
   return {
     ...c,
     grip: within(car.grip ?? c.grip ?? within(1.1 + ratio / 1200, 1.15, 1.4), 0.9, 1.8),
     /** m/s² per (m/s)²: the same wing presses a heavy car down less. Very light cars carry smaller ones. */
-    downforce: (c.wings * within(ratio / c.full, 0.35, 1)) / Math.max(car.mass, c.mass * 0.75),
+    downforce: near(car.aero?.[0], c.wings * within(ratio / c.full, 0.35, 1), [0, 1.5], 0.12) / Math.max(car.mass, c.mass * 0.75),
+    /** Front axle's part of the downforce. Too much there would let the tail go at speed. */
+    aeroFront: car.aero && within(car.aero[1], front - (c.race ? 0.04 : 0.2), front + (c.race ? 0.01 : 0.03)),
+    /** Front axle's part of the weight that moves across. */
+    rollFront: car.rollFront === undefined ? undefined : c.race ? within(car.rollFront, front - 0.03, front + 0.05) : within(car.rollFront, 0.38, 0.68),
+    /** See `loadGrip`. Undefined for the usual tyres. */
+    loadGrip: car.loadGrip === undefined ? undefined : c.race ? within(car.loadGrip, 0.89, 0.93) : within(car.loadGrip, 0.72, 0.96),
+    falloff: car.falloff === undefined ? undefined : c.race ? within(car.falloff, 0.8, 0.86) : within(car.falloff, 0.72, 0.97),
+    spring: car.spring && ([c.race ? within(car.spring[0], 11, 14) : within(car.spring[0], 7, 26), within(car.spring[1], c.race ? 0.6 : 0.4, c.race ? 0.8 : 1)] as const),
+    // Beside those of its class, so that the most it leans changes along with it.
+    lean: ([c.roll[0], c.dive[0]] as const).map((usual, i) => near(car.lean?.[i], usual, [usual * 0.4, usual * 1.7], 0.2) / usual) as [number, number],
+    /** What says how this one car behaves comes from its mod, so the driver's help should not hide it. */
+    known: car.rollFront !== undefined && car.loadGrip !== undefined,
     /** radians */
     peak: (within(car.peakSlip ?? c.peak, c.peak - 1, c.peak + 1) * Math.PI) / 180,
     // More than bare physics says: a heavy car should feel it.
     yaw: box * within(car.mass / c.mass, 0.6, 2) ** 0.5,
+    brakes: near(car.brakes, c.brakes, [0.75, 1], 0.03),
     brakeFront: within(car.brakeFront ?? c.brakeFront, c.brakeFront - 0.08, c.brakeFront + 0.08),
     coast: within(car.coast ?? c.coast, c.coast * 0.6, c.coast * 1.5),
     shift: within(car.shift ?? c.shift, c.shift * 0.5, Math.min(0.25, c.shift * 2)),

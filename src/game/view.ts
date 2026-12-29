@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { CarInstance, CarModel } from '../ac/car.ts';
-import { characterOf, type Character } from '../ac/class.ts';
+import { characterOf, handlingOf, type Character } from '../ac/class.ts';
 
 /** Degrees of lean at a given acceleration in m/s², levelling off towards the most a car does. Returns radians. */
 const lean = ([perG, most]: Character['roll'], a: number) => THREE.MathUtils.DEG2RAD * most * Math.tanh((perG * a) / 9.81 / most);
@@ -12,12 +12,14 @@ export class CarView {
   readonly instance: CarInstance;
   readonly model: CarModel;
   readonly root: THREE.Group;
-  private readonly character: Character;
+  private readonly roll: Character['roll'];
+  private readonly dive: Character['dive'];
   private spin = 0;
   private tag: THREE.Sprite | null = null;
   constructor(model: CarModel, label?: string) {
     this.model = model;
-    this.character = characterOf(model.specs);
+    const { roll, dive } = characterOf(model.specs), { lean: [side, along] } = handlingOf(model.specs, model.shape.wheelbase);
+    this.roll = [roll[0] * side, roll[1] * side]; this.dive = [dive[0] * along, dive[1] * along];
     this.instance = model.instance();
     this.root = this.instance.root;
     if (CarView.blobs) this.root.add(blob(model));
@@ -38,7 +40,7 @@ export class CarView {
       w.children[0]!.rotation.x = this.spin / r;
       w.position.y = r - (gaps ? THREE.MathUtils.clamp(gaps[i]!, -0.06, 0.08) : 0);
     });
-    if (accel) body.rotation.set(-lean(this.character.dive, accel.long), 0, lean(this.character.roll, accel.lat));
+    if (accel) body.rotation.set(-lean(this.dive, accel.long), 0, lean(this.roll, accel.lat));
   }
   fadeTag(distance: number) { if (this.tag) this.tag.visible = distance > 6 && distance < 160; }
   dispose() { this.root.removeFromParent(); this.tag?.material.map?.dispose(); this.tag?.material.dispose(); }

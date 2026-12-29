@@ -37,6 +37,19 @@ export function parseIni(text: string): Ini {
   }
   return out;
 }
+/** A .lut file: `x|y` on each line, by rising x. */
+export function parseLut(text: string): [number, number][] {
+  return text.split(/\r?\n/).map((l) => l.replace(/(;|#|\/\/).*$/, '').split('|').map((v) => parseFloat(v)))
+    .filter((p): p is [number, number] => p.length === 2 && p.every(Number.isFinite)).sort((a, b) => a[0] - b[0]);
+}
+/** Value of a table at x, level beyond its ends. */
+export function lookUp(table: [number, number][], x: number) {
+  const i = table.findIndex((p) => p[0] >= x);
+  if (i < 0) return table.at(-1)?.[1] ?? 0;
+  if (!i) return table[0]![1];
+  const [x0, y0] = table[i - 1]!, [x1, y1] = table[i]!;
+  return y0 + ((y1 - y0) * (x - x0)) / Math.max(1e-9, x1 - x0);
+}
 /** First number in a value such as "420 bhp" or "1,250kg*". */
 export function num(v: unknown): number | undefined {
   const m = /-?\d[\d.,]*/.exec(String(v ?? ''));

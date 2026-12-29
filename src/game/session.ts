@@ -13,6 +13,7 @@ import { clock, Hud, pointsText, type Standing } from './hud.ts';
 import type { Wheel } from './devices.ts';
 import { Grass, GRASS, lawnOf } from './grass.ts';
 import { Input } from './input.ts';
+import { helpFor } from './help.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
 import { RacingLine } from './racing-line.ts';
 import { Rain } from './rain.ts';
@@ -120,7 +121,7 @@ export class RaceSession {
     const delayOf = (d: Driver) => (this.rally ? grid.indexOf(d) * RALLY_GAP : 0);
     this.delay = delayOf(this.me);
     const spawn = spawnOf(this.me);
-    this.car = new CarPhysics(this.me.model.shape, this.me.model.specs, track.collider, this.me.setup);
+    this.car = new CarPhysics(this.me.model.shape, this.me.model.specs, track.collider, this.me.setup, helpFor(this.me.model.shape, this.me.model.specs, this.me.setup));
     this.car.place(spawn.position, spawn.heading);
     this.view = new CarView(this.me.model);
     if (this.qualifying) this.tracker = new LapTracker(track, spawn, format!.qualifying, 0, true);

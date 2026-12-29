@@ -6,6 +6,7 @@ import { parseKn5, type Kn5, type Kn5Mesh, type Kn5Node } from './kn5.ts';
 import { buildMaterial, isHiddenMaterial, TextureBank, type GpuSupport, type TextureLimits } from './materials.ts';
 import { MeshBatch } from './merge.ts';
 import type { Pack } from './pack.ts';
+import type { Skylight } from './skylight.ts';
 import { Spline } from './spline.ts';
 import { num, type Ini } from './text.ts';
 
@@ -20,6 +21,8 @@ export interface Track {
   /** Timing gates, start line first. Only used when there is no spline. */
   gates: Gate[];
   spawns: Spawn[];
+  /** How much of the sky reaches the ground. Worked out once the rest is loaded. */
+  shade: Skylight | null;
   /** Hides cells outside their LOD range. */
   updateLods(camera: THREE.Vector3): void;
   dispose(): void;
@@ -159,8 +162,8 @@ export async function loadTrack(pack: Pack, layout: string, gpu: GpuSupport, lim
     gates.push({ left: ahead.clone().add(side), right: ahead.sub(side) });
   }
 
-  return {
-    group, collider, spline, startS, gates, spawns,
+  const track: Track = {
+    group, collider, spline, startS, gates, spawns, shade: null,
     updateLods(cam) {
       for (const c of cells) {
         const s = c.mesh.geometry.boundingSphere!, d = s.center.distanceTo(cam);
@@ -168,11 +171,13 @@ export async function loadTrack(pack: Pack, layout: string, gpu: GpuSupport, lim
       }
     },
     dispose() {
+      track.shade?.dispose();
       for (const m of group.children as THREE.Mesh[]) m.geometry.dispose();
       for (const m of materials.values()) void m.then((x) => x.dispose());
       for (const b of banks) void b.dispose();
     },
   };
+  return track;
 }
 
 function buildCollider(parts: { mesh: Kn5Mesh; matrix: THREE.Matrix4; surface: number }[], surfaces: Surface[]) {

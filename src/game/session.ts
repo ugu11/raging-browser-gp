@@ -247,6 +247,7 @@ export class RaceSession {
     this.view.update(this.pos, this.rot, car.steerAngle, speed, car.accel, car.gaps, dt);
     this.rig.update(this.stage.camera, { position: this.pos, rotation: this.rot, velocity: car.velocity }, car.shape, this.view.instance.eye, track.collider, this.input.lookBack, dt);
     this.grass?.update(this.stage.camera.position, this.pos, this.rot, dt, this.stage.calm.matches);
+    track.shade?.update(dt);
     this.effects(speed, dt);
 
     this.sendTimer += dt;

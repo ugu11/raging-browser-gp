@@ -2,6 +2,7 @@ import type { CarChoice, LobbyState, TrackChoice } from '../../shared/protocol.t
 import { fromDrop, fromFileList, openArchive, type SourceFile } from '../ac/archive.ts';
 import { loadCar, type CarModel } from '../ac/car.ts';
 import { importMods } from '../ac/import.ts';
+import { Skylight } from '../ac/skylight.ts';
 import { breathe, loadTrack, type Track } from '../ac/track.ts';
 import { BUILTIN_CAR, BUILTIN_TRACK } from '../builtin.ts';
 import { nameOf, type Wheel } from '../game/devices.ts';
@@ -260,7 +261,11 @@ export class App {
       if (!pack) throw new Error('The track is not on this computer');
       this.track = { id, value: await loadTrack(pack, choice.layout, this.stage.gpu, this.stage.limits, (t, f) => step(t, f * 0.8)) };
       layRubber(this.track.value);
+      // Whatever does not fit in this time follows while driving, nearest first.
+      const shade = this.stage.limits.shading ? (this.track.value.shade = new Skylight(this.track.value)) : null, end = performance.now() + 1200;
+      while (shade && performance.now() < end && shade.work(12)) { step('Shading', 0.8 + 0.05 * (shade.done / shade.cells.length)); await breathe(); }
     }
+    this.track.value.shade?.use();
     step('Loading cars', 0.85);
     const ready: Driver[] = [];
     for (const d of drivers) {

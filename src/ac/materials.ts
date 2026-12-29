@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { canDecode, decodeBlocks, halve, isDds, parseDds, sampleTexels, type Dds, type Mip } from './dds.ts';
 import { groundShader } from './ground.ts';
 import type { Kn5, Kn5Material } from './kn5.ts';
+import { skyShader } from './shade.ts';
 import { coarseness, finishOf, groundOf, GREEN, judgeNormals, mapsOf, PAVED, pavedRoughness, reliefOf, type ReliefLayer } from './surface.ts';
 import { hasBand, layersOf, meanOf, Turf } from './turf.ts';
 
@@ -280,6 +281,7 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
   addRelief(mat, relief);
   const maps = mat instanceof THREE.MeshStandardMaterial && map ? await bank.data(mapsOf(src, shading)) : null;
   if (maps) addMaps(mat as THREE.MeshStandardMaterial, maps, dull);
+  if (shading) extend(mat, 'sky', skyShader);
   if (use !== 'track' || !shading || !ground) return mat;
   const look = paved || driven || GREEN.test(ground) || groundOf(ground, false, null) ? await bank.glance(s.txDiffuse) : null;
   const kind = paved ? 'paved' : groundOf(ground, driven, look && meanOf(look));

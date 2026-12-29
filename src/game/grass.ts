@@ -4,6 +4,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import type { Collider } from '../ac/collider.ts';
 import type { Mip } from '../ac/dds.ts';
 import { blades, patches, TURF_TINT } from '../ac/ground.ts';
+import { skyShader } from '../ac/shade.ts';
 import type { Spline } from '../ac/spline.ts';
 import type { Track } from '../ac/track.ts';
 import type { Turf } from '../ac/turf.ts';
@@ -338,6 +339,7 @@ function bladeMaterial(uniforms: Record<string, THREE.IUniform>) {
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vTint;')
       // Lit like the ground, from either side.
       .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal), nonPerturbedNormal = normal;');
+    skyShader(shader);
   };
   return mat;
 }

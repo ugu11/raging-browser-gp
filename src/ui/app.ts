@@ -146,7 +146,7 @@ export class App {
     if (!this.driver) return;
     try {
       const r = await account.addTime({ track, car: car.name, carKey: car.key, time: Math.round(lap * 1000), lap: trace ? String(trace) : undefined });
-      if (r.rank === 1 && r.improved) this.say(`${clock(r.time / 1000)} saved. A new world record on ${track.name}`);
+      if (r.rank === 1 && r.improved) this.say(`${clock(r.time / 1000)} saved. You are number 1 on ${track.name}, a new world record`);
       else if (r.improved) this.say(`${clock(r.time / 1000)} saved. You are number ${r.rank} on ${track.name}`);
       else if (r.car?.improved) this.say(`${clock(r.car.time / 1000)} saved. You are number ${r.car.rank} on ${track.name} with this car`);
       if (r.improved || r.car?.improved) await this.readRecords().catch(() => {});

@@ -73,6 +73,8 @@ try {
   assert.equal(await a.locator('dialog .results .me b').first().textContent(), ana);
   await a.screenshot({ path: `${out}/leaderboard.png` });
   await button(a, 'Close').click();
+  const kept = await (await fetch(`${GAME}/api/ghost?track=builtin-track&layout=&car=starter%20gt`)).json();
+  if (fake) { assert.equal(kept.ghost.name, bo); assert.ok(kept.ghost.lap.length > 2000); }
   console.log('both laps are on the leaderboard, the faster one first');
 
   // Someone who is not signed in sees the times and is asked to join; the lobby uses the account's name.

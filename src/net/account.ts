@@ -1,4 +1,4 @@
-import type { Board, NewTime, SignedIn, TimeSaved } from '../../shared/accounts.ts';
+import type { Board, Ghost, NewTime, SignedIn, TimeSaved } from '../../shared/accounts.ts';
 import type { TrackChoice } from '../../shared/protocol.ts';
 import { apiBase } from './server.ts';
 
@@ -33,13 +33,21 @@ export async function signIn(name: string, password: string) { set(await call<Si
 export async function signOut() { const gone = call('DELETE', 'accounts/session'); set(null); await gone.catch(() => {}); }
 export async function changePassword(password: string, next: string) { set(await call<SignedIn>('PATCH', 'accounts/me', { password, next })); }
 export async function close(password: string) { await call('DELETE', 'accounts/me', { password }); set(null); }
-export const board = (t: TrackChoice) => call<Board>('GET', `times?${new URLSearchParams({ track: t.key, layout: t.layout })}`);
+const placeOf = (t: TrackChoice, car?: string) => new URLSearchParams({ track: t.key, layout: t.layout, ...(car !== undefined && { car }) });
+/** The best laps on a track, or only those driven with one car. */
+export const board = (t: TrackChoice, car?: string) => call<Board>('GET', `times?${placeOf(t, car)}`);
+/** The lap behind the record, or null where none was kept. */
+export const ghost = async (t: TrackChoice, car?: string) => (await call<{ ghost: Ghost | null }>('GET', `ghost?${placeOf(t, car)}`)).ghost;
 
 /** Sends a lap. Free hosts take a minute to wake up, so it does not give up at once. */
 export async function addTime(t: NewTime): Promise<TimeSaved> {
   for (let attempt = 1, driver = me?.name; ; attempt++) {
     try { return await call<TimeSaved>('POST', 'times', t); }
-    catch (e) { if (attempt === 4 || !(e instanceof ApiError) || (e.status && e.status < 500)) throw e; }
+    catch (e) {
+      // A server from before laps came along with times turns the whole thing away.
+      if (e instanceof ApiError && e.status === 400 && t.lap) { t = { ...t, lap: undefined }; continue; }
+      if (attempt === 4 || !(e instanceof ApiError) || (e.status && e.status < 500)) throw e;
+    }
     await new Promise((r) => setTimeout(r, 5000 * attempt));
     if (me?.name !== driver) throw new ApiError(401, 'Signed out before the lap was saved');
   }

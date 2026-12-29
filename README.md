@@ -137,7 +137,7 @@ Keep at least one wheel on the road or kerb. With all four off, the lap no longe
 
 ## Accounts and leaderboards
 
-Drivers can create an account with a name and a password. While they are signed in, their best valid lap on each track goes on its leaderboard, from practice and from races, along with the car they drove. Races with track limits switched off do not count. Every layout has its own board. Driving without an account works as before.
+Drivers can create an account with a name and a password. While they are signed in, their best valid lap on each track goes on its leaderboard, from practice and from races, along with the car they drove. Races with track limits switched off do not count. Every layout has its own board. Behind it is a board for each car, by the car's name, and the server keeps where the car went on a lap that sets a record. Driving without an account works as before.
 
 Accounts and times are kept in Firestore. To turn them on:
 

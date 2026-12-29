@@ -15,7 +15,10 @@ export interface SignedIn { name: string; token: string }
 /** Lap times travel and are stored in whole milliseconds. */
 export interface BoardRow { name: string; time: number; car: string; at: number }
 export interface Board { rows: BoardRow[]; /** drivers with a time */ total: number; mine: { rank: number; time: number } | null }
-export interface NewTime { track: TrackChoice; time: number; car: string }
-export interface TimeSaved { /** false when an earlier lap was as fast */ improved: boolean; rank: number; time: number }
+/** `lap` is where the car went, see `lap.ts`. It is only kept where the time is a record. */
+export interface NewTime { track: TrackChoice; time: number; car: string; carKey?: string; lap?: string }
+/** The lap behind a record. */
+export interface Ghost { name: string; time: number; car: string; carKey: string; lap: string }
+export interface TimeSaved { /** false when an earlier lap was as fast */ improved: boolean; rank: number; time: number; /** The same among those who drove this car. */ car: { improved: boolean; rank: number; time: number } }
 export const LAP_LIMITS = [5_000, 3_600_000] as const;
 export const BOARD_ROWS = 50;

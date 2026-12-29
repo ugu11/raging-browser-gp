@@ -49,7 +49,7 @@ const server = createServer(async (req, res) => {
       }
     }
     if (api) return await content.handle(req, res, api[1]!);
-    if (/^\/api\/(accounts|times|admin\/drivers)(\/|$)/.test(url.pathname)) return await accounts.handle(req, res, url, addressOf(req), () => catalog.signedIn(req));
+    if (/^\/api\/(accounts|times|ghost|admin\/drivers)(\/|$)/.test(url.pathname)) return await accounts.handle(req, res, url, addressOf(req), () => catalog.signedIn(req));
     if (/^\/api\/(catalog|catalog-link|admin)(\/|$)/.test(url.pathname)) return await catalog.handle(req, res, url.pathname, addressOf(req));
     if (url.pathname === '/api/health') return void res.end('ok');
     if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405).end();

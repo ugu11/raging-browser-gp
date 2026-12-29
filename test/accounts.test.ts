@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Accounts } from '../server/accounts.ts';
 import { Firestore, readServiceAccount } from '../server/firestore.ts';
+import { encodeLap } from '../shared/lap.ts';
 import { checkName, type Board, type SignedIn } from '../shared/accounts.ts';
 import { fakeFirestore } from './fake-firestore.ts';
 
@@ -107,11 +108,41 @@ describe('accounts and leaderboards', () => {
     expect((await call('GET', 'accounts/me', undefined, b.token)).status).toBe(200);
     expect((await call('POST', 'accounts/session', { name: named('Eva'), password: PASSWORD })).status).toBe(403);
   });
+  it('keeps a board for each car, and the lap behind every record', async () => {
+    const TR = { ...TRACK, layout: `${run}-cars` }, [a, b] = await Promise.all([join('Mia'), join('Ned')]);
+    const lap = (seconds: number) => Buffer.from(encodeLap(Array.from({ length: Math.ceil(seconds * 10) + 1 }, (_, i) => ({ x: i, y: 0, z: seconds, qx: 0, qy: 0, qz: 0, qw: 1, part: i / (seconds * 10) })), 0.1, seconds)).toString('base64');
+    const go = async (who: SignedIn, time: number, car: string, with_: unknown = lap(time / 1000)) => (await call('POST', 'times', { track: TR, time, car, carKey: `key-of-${car}`.replaceAll(' ', '-'), lap: with_ }, who.token)).body;
+    const get = async (what: 'times' | 'ghost', car?: string, token = '') => (await call('GET', `${what}?${new URLSearchParams({ track: TR.key, layout: TR.layout, ...(car && { car }) })}`, undefined, token)).body;
+    expect(await get('ghost')).toEqual({ ghost: null });
+    expect(await go(a, 60_000, 'Fast car')).toMatchObject({ improved: true, rank: 1, car: { improved: true, rank: 1, time: 60_000 } });
+    // Slower than their best lap, but the best with this car.
+    expect(await go(a, 70_000, 'Slow car')).toEqual({ improved: false, rank: 1, time: 60_000, car: { improved: true, rank: 1, time: 70_000 } });
+    expect(await go(b, 69_000, 'slow CAR')).toEqual({ improved: true, rank: 2, time: 69_000, car: { improved: true, rank: 1, time: 69_000 } });
+    expect((await get('times')).rows.map((r: any) => [r.name, r.time])).toEqual([[a.name, 60_000], [b.name, 69_000]]);
+    expect(await get('times', 'Slow Car', a.token)).toMatchObject({ total: 2, rows: [{ name: b.name, time: 69_000 }, { name: a.name, time: 70_000 }], mine: { rank: 2, time: 70_000 } });
+    expect((await get('ghost')).ghost).toEqual({ name: a.name, time: 60_000, car: 'Fast car', carKey: 'key-of-Fast-car', lap: lap(60) });
+    expect((await get('ghost', 'slow car')).ghost).toMatchObject({ name: b.name, time: 69_000 });
+    // A lap that is not one does not cost the driver the time, and an old lap is never shown for it.
+    expect(await go(b, 68_000, 'Slow car', 'bm90IGEgbGFw')).toMatchObject({ car: { rank: 1, time: 68_000 } });
+    expect(await get('ghost', 'slow car')).toEqual({ ghost: null });
+    expect((await call('GET', `admin/drivers/${encodeURIComponent(b.name)}`, undefined, 'admin')).body.times).toBe(1);
+    // Times go with their driver, from every board.
+    await call('DELETE', 'accounts/me', { password: PASSWORD }, a.token);
+    expect((await get('times')).rows.map((r: any) => r.name)).toEqual([b.name]);
+    expect((await get('times', 'fast car')).rows).toEqual([]);
+    expect(await get('ghost')).toEqual({ ghost: null });
+  });
+  it('counts times from before cars had their own boards', async () => {
+    const TR = { ...TRACK, layout: `${run}-old` }, { createHash } = await import('node:crypto'), id = createHash('sha256').update(`${TR.key}|${TR.layout}`).digest('hex').slice(0, 40), a = await join('Oli');
+    await db.commit([{ path: `boards/${id}/times/old`, data: { name: 'Old', time: 50_000, car: 'Classic', at: 1 } }, { path: `boards/${id}/times/other`, data: { name: 'Other', time: 40_000, car: 'Modern', at: 1 } }]);
+    expect((await call('POST', 'times', { track: TR, time: 55_000, car: 'Classic' }, a.token)).body.car).toMatchObject({ rank: 2 });
+    expect((await call('GET', `times?track=${TR.key}&layout=${TR.layout}&car=classic`)).body.rows.map((r: any) => r.name)).toEqual(['Old', a.name]);
+  });
   it('keeps the best lap of each driver, per layout', async () => {
     const [a, b] = await Promise.all([join('Fay'), join('Gus')]);
-    expect((await drive(a, 62_345)).body).toEqual({ improved: true, rank: 1, time: 62_345 });
-    expect((await drive(b, 61_000)).body).toEqual({ improved: true, rank: 1, time: 61_000 });
-    expect((await drive(a, 63_000)).body).toEqual({ improved: false, rank: 2, time: 62_345 });
+    expect((await drive(a, 62_345)).body).toEqual({ improved: true, rank: 1, time: 62_345, car: { improved: true, rank: 1, time: 62_345 } });
+    expect((await drive(b, 61_000)).body).toEqual({ improved: true, rank: 1, time: 61_000, car: { improved: true, rank: 1, time: 61_000 } });
+    expect((await drive(a, 63_000)).body).toEqual({ improved: false, rank: 2, time: 62_345, car: { improved: false, rank: 2, time: 62_345 } });
     expect((await board()).rows.map((r) => [r.name, r.time, r.car])).toEqual([[b.name, 61_000, 'Starter GT'], [a.name, 62_345, 'Starter GT']]);
     expect((await drive(a, 60_500)).body.rank).toBe(1);
     expect(await board(b.token)).toMatchObject({ total: 2, mine: { rank: 2, time: 61_000 }, rows: [{ name: a.name, time: 60_500 }, { name: b.name }] });

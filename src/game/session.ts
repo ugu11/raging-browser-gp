@@ -13,6 +13,7 @@ import { clock, Hud, pointsText, type Standing } from './hud.ts';
 import type { Wheel } from './devices.ts';
 import { Grass, GRASS, lawnOf } from './grass.ts';
 import { Input } from './input.ts';
+import { LapRecorder, type LapTrace } from './lap-trace.ts';
 import { helpFor } from './help.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
 import { RacingLine } from './racing-line.ts';
@@ -86,7 +87,14 @@ export class RaceSession {
   /** The driver switched the racing line on or off with a key. */
   onLine: ((on: boolean) => void) | null = null;
   /** The fastest valid lap so far, in seconds. Not called where track limits are off, because any lap would count. */
-  onBest: ((lap: number) => void) | null = null;
+  onBest: ((lap: number, trace: LapTrace | null) => void) | null = null;
+  /** This driver's best lap here with this car, also from earlier days. Null until there is one. */
+  personal: LapTrace | null = null;
+  /** `personal` was just beaten. */
+  onPersonal: ((lap: LapTrace) => void) | null = null;
+  /** Alone against the clock, in practice or qualifying: the only place for records and ghosts. */
+  readonly hot: boolean;
+  private recorder = new LapRecorder();
   /** Points of a drift run that was just finished. */
   onRun: ((points: number) => void) | null = null;
   private accumulator = 0;
@@ -117,6 +125,7 @@ export class RaceSession {
     this.rally = !this.qualifying && format?.mode === 'rally';
     const drift = !this.qualifying && format?.mode === 'drift';
     this.alone = this.qualifying || this.rally || drift;
+    this.hot = !drift && (!link || this.qualifying);
     const spawnOf = (d: Driver) => { const i = grid.indexOf(d); return this.qualifying ? runUp(track, i) : track.spawns[i % track.spawns.length]!; };
     const delayOf = (d: Driver) => (this.rally ? grid.indexOf(d) * RALLY_GAP : 0);
     this.delay = delayOf(this.me);
@@ -260,7 +269,8 @@ export class RaceSession {
       const lap = limits.step(car, this.time, STEP);
       if (limits.note) { this.hud.note(limits.note, 2.5); limits.note = ''; }
       if (this.drift && (!tracker.finished || lap !== null)) this.drift.step(car, car.impact > hit ? car.impact : 0, STEP);
-      if (lap !== null) this.lapDone(lap);
+      const trace = this.drift ? null : this.recorder.step(tracker.timed ? tracker.lapStart : null, this.time, car.position, car.rotation, tracker.finished ? 1 : tracker.progress - tracker.laps);
+      if (lap !== null) this.lapDone(lap, trace);
       this.airborne = car.grounded ? 0 : this.airborne + STEP;
       if (this.airborne > 3.5) this.reset(); // fell off the world
     }
@@ -319,12 +329,13 @@ export class RaceSession {
     tracker.restart(this.track.spawns[0]!);
     this.place(this.track.spawns[0]!);
   }
-  private lapDone(lap: number) {
+  private lapDone(lap: number, trace: LapTrace | null) {
     if (this.drift) return this.runDone(this.drift);
     const { tracker, link } = this, best = tracker.best;
     if (tracker.finished) this.hud.note(this.qualifying ? 'Qualifying done. Waiting for the others' : link ? 'Finished. Waiting for the others' : 'Finished');
     else if (lap === best && tracker.lapsValid.filter(Boolean).length > 1) this.hud.note('Best lap', 2.5);
-    if (lap === best && tracker.lapsValid.at(-1) && link?.limits !== false) this.onBest?.(lap);
+    if (lap === best && tracker.lapsValid.at(-1) && link?.limits !== false) this.onBest?.(lap, trace);
+    if (trace && tracker.lapsValid.at(-1) && link?.limits !== false && lap < (this.personal?.time ?? Infinity)) { this.personal = trace; this.onPersonal?.(trace); }
     link?.lap(tracker.laps, best, tracker.lapTimes.reduce((a, b) => a + b, 0), tracker.finished, this.limits.penalty);
   }
 

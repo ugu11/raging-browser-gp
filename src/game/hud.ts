@@ -28,6 +28,7 @@ export class Hud {
     this.el.innerHTML = `
       <ol class="board" data-id="board"></ol>
       <div class="timing"><div data-id="leftRow" hidden><span>Time left</span><b data-id="left"></b></div><div><span data-id="lapLabel">Lap</span><b data-id="lap"></b></div><div><span data-id="nowLabel"></span><b data-id="now"></b></div><div data-id="lastRow"><span data-id="lastLabel"></span><b data-id="last"></b></div><div data-id="bestRow"><span data-id="bestLabel">Best</span><b data-id="best"></b></div><div data-id="limitsRow" hidden><span>Track limits</span><b data-id="limits"></b></div><div data-id="penaltyRow" hidden><span>Penalty</span><b data-id="penalty"></b></div></div>
+      <p class="delta" data-id="delta" hidden></p>
       <div class="lights" data-id="lights" hidden><i></i><i></i><i></i><i></i><i></i></div>
       <p class="note" data-id="note" role="status"></p>
       <canvas class="map" data-id="map"></canvas>
@@ -78,6 +79,18 @@ export class Hud {
     clearTimeout(this.noteTimer);
     if (seconds) this.noteTimer = window.setTimeout(() => this.set('note', ''), seconds * 1000);
   }
+  /** Seconds won or lost on the best lap, minus when faster. Null hides it. */
+  delta(d: number | null, digits = 2) {
+    const e = this.$.delta!;
+    if (e.hidden !== (d === null)) e.hidden = d === null;
+    if (d === null || performance.now() - this.deltaAt < 80) return;
+    this.deltaAt = performance.now();
+    const text = Math.abs(d).toFixed(digits), even = Number(text) === 0;
+    this.set('delta', `${even ? '±' : d < 0 ? '−' : '+'}${text}`);
+    const state = even ? '' : d < 0 ? 'ahead' : 'behind';
+    if (e.dataset.state !== state) e.dataset.state = state;
+  }
+  private deltaAt = 0;
   frame(speed: number, rpm: number, maxRpm: number, gear: number, tow: number) {
     this.$.tow!.hidden = tow < (this.$.tow!.hidden ? 0.25 : 0.15);
     this.set('speed', String(Math.round(Math.abs(speed) * 3.6)));

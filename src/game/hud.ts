@@ -11,6 +11,7 @@ export const countdown = (s: number) => {
   const n = Math.max(0, Math.ceil(s)), h = Math.floor(n / 3600), two = (v: number) => String(v).padStart(2, '0');
   return h ? `${h}:${two(Math.floor(n / 60) % 60)}:${two(n % 60)}` : `${Math.floor(n / 60)}:${two(n % 60)}`;
 };
+export const pointsText = (p: number | null | undefined) => (p == null ? '–' : p.toLocaleString('en'));
 export interface Standing { name: string; me: boolean; /** The highest is first. */ rank: number; x: number; z: number; done: boolean; offline: boolean; /** Seconds or laps to the player, minus when ahead. */ gap: string }
 
 /** Driving overlay. Plain DOM writes, throttled, so it never competes with the renderer. */
@@ -26,7 +27,7 @@ export class Hud {
     this.el.className = 'hud';
     this.el.innerHTML = `
       <ol class="board" data-id="board"></ol>
-      <div class="timing"><div data-id="leftRow" hidden><span>Time left</span><b data-id="left"></b></div><div><span data-id="lapLabel">Lap</span><b data-id="lap"></b></div><div><span data-id="nowLabel"></span><b data-id="now"></b></div><div data-id="lastRow"><span data-id="lastLabel"></span><b data-id="last"></b></div><div data-id="bestRow"><span>Best</span><b data-id="best"></b></div><div data-id="limitsRow" hidden><span>Track limits</span><b data-id="limits"></b></div><div data-id="penaltyRow" hidden><span>Penalty</span><b data-id="penalty"></b></div></div>
+      <div class="timing"><div data-id="leftRow" hidden><span>Time left</span><b data-id="left"></b></div><div><span data-id="lapLabel">Lap</span><b data-id="lap"></b></div><div><span data-id="nowLabel"></span><b data-id="now"></b></div><div data-id="lastRow"><span data-id="lastLabel"></span><b data-id="last"></b></div><div data-id="bestRow"><span data-id="bestLabel">Best</span><b data-id="best"></b></div><div data-id="limitsRow" hidden><span>Track limits</span><b data-id="limits"></b></div><div data-id="penaltyRow" hidden><span>Penalty</span><b data-id="penalty"></b></div></div>
       <div class="lights" data-id="lights" hidden><i></i><i></i><i></i><i></i><i></i></div>
       <p class="note" data-id="note" role="status"></p>
       <canvas class="map" data-id="map"></canvas>
@@ -85,19 +86,20 @@ export class Hud {
     this.$.revs!.style.transform = `scaleX(${f.toFixed(3)})`;
     this.$.revs!.classList.toggle('red', f > 0.92);
   }
-  slow(now: number, d: { lap: number; total: number; /** Seconds left in a timed race. */ left: number | null; qualifying: boolean; /** How far along a rally stage, 0 to 1. */ stage: number | null; current: number | null; last?: number; best?: number; valid: boolean; lastValid: boolean; warnings: number; penalty: number; standings: Standing[]; online: boolean; net: string }) {
+  slow(now: number, d: { lap: number; total: number; /** Seconds left in a timed race. */ left: number | null; qualifying: boolean; /** How far along a rally stage, 0 to 1. */ stage: number | null; /** Points instead of times. */ drift: { now: number; last?: number; best: number | null } | null; current: number | null; last?: number; best?: number; valid: boolean; lastValid: boolean; warnings: number; penalty: number; standings: Standing[]; online: boolean; net: string }) {
     if (now - this.last < 80) return;
     this.last = now;
     this.$.leftRow!.hidden = d.left === null;
     if (d.left !== null) this.set('left', countdown(d.left));
     this.$.lastRow!.hidden = this.$.bestRow!.hidden = d.stage !== null;
-    this.set('lapLabel', d.stage !== null ? 'Stage' : d.qualifying ? 'Qualifying lap' : 'Lap');
+    this.set('lapLabel', d.drift ? 'Run' : d.stage !== null ? 'Stage' : d.qualifying ? 'Qualifying lap' : 'Lap');
     this.set('lap', d.stage !== null ? `${Math.floor(Math.min(1, Math.max(0, d.stage)) * 100)}%` : d.total ? `${Math.min(d.lap, d.total)} / ${d.total}` : String(d.lap));
-    this.set('now', clock(d.current).slice(0, -2));
-    this.set('last', clock(d.last));
-    this.set('best', clock(d.best));
-    this.set('nowLabel', d.valid ? 'Current' : 'Current, invalid');
-    this.set('lastLabel', d.lastValid ? 'Last' : 'Last, invalid');
+    this.set('now', d.drift ? pointsText(d.drift.now) : clock(d.current).slice(0, -2));
+    this.set('last', d.drift ? pointsText(d.drift.last) : clock(d.last));
+    this.set('best', d.drift ? pointsText(d.drift.best) : clock(d.best));
+    this.set('bestLabel', d.drift ? 'Best run' : 'Best');
+    this.set('nowLabel', d.drift ? 'This run' : d.valid ? 'Current' : 'Current, invalid');
+    this.set('lastLabel', d.drift ? 'Last run' : d.lastValid ? 'Last' : 'Last, invalid');
     this.$.limitsRow!.hidden = !d.warnings;
     this.$.penaltyRow!.hidden = !d.penalty;
     this.set('limits', `${d.warnings} / ${WARNINGS}`);

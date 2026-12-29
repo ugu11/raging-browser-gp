@@ -42,12 +42,12 @@ export class LapTracker {
   private ways: number[] = [];
   private owed = 0;
 
-  /** `totalLaps` 0 means unlimited practice. */
-  constructor(track: Track, spawn: Spawn, totalLaps: number, timeLimit = 0, flying = false) {
+  /** `totalLaps` 0 means unlimited practice. `again` lets a stage be driven more than once, see `restart`. */
+  constructor(track: Track, spawn: Spawn, totalLaps: number, timeLimit = 0, flying = false, again = false) {
     this.track = track;
     this.timeLimit = timeLimit;
     this.timed = !flying || (!!track.spline && !track.spline.closed);
-    this.totalLaps = track.spline && !track.spline.closed ? 1 : totalLaps;
+    this.totalLaps = track.spline && !track.spline.closed && !again ? 1 : totalLaps;
     this.safe = { position: spawn.position.clone(), heading: spawn.heading };
     this.last.copy(spawn.position);
     const line = track.spline;
@@ -58,6 +58,15 @@ export class LapTracker {
       this.progress = this.travel / line.length;
       this.left = { s: this.s, travel: this.travel };
     }
+  }
+  /** Back at the start of a stage for another run. */
+  restart(at: Spawn) {
+    const line = this.track.spline!;
+    this.s = this.travel = line.locate(at.position.x, at.position.y, at.position.z).s;
+    this.progress = this.travel / line.length;
+    this.left = { s: this.s, travel: this.travel };
+    this.cut = this.away = this.lost = false;
+    this.last.copy(at.position);
   }
   start(time: number) { this.lapStart = this.lastTime = time; }
   invalidate() { this.lapValid = false; }

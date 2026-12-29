@@ -70,6 +70,8 @@ export class TrackLimits {
     this.track = track; this.tracker = tracker; this.rule = rule;
     this.by = boundary(track);
   }
+  /** How many wheels are inside, by where each last touched the ground. */
+  get wheelsOn() { return this.inside.filter(Boolean).length; }
   /** Another car made contact. */
   touched() { this.sinceTouch = 0; }
   /** The car was put back on the track. */

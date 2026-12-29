@@ -191,12 +191,14 @@ Only the engine itself is taken from the bank; tyres, wind and hits are always s
 | Setting | |
 | --- | --- |
 | Low | Plain lighting and only a little dust and tyre smoke, for weak graphics chips |
-| Medium | Sun shadows, clouds, sky reflections, asphalt that catches the sun, blades of grass near the car, detail and natural variation on grass, gravel and asphalt, a darker band of rubber along the racing line, relief from the mod's normal maps on roads, kerbs, walls and buildings |
-| High | Adds normal maps everywhere, cars included, shine on whatever the mod marks as metal, glass or gloss, lacquered paint, denser grass that reaches further, sharper and longer shadows, soft shade where things meet, glow, and blurred edges at speed |
+| Medium | Sun shadows, soft shade beside and under walls, buildings, bridges and trees, sunlight through leaves that sway a little, clouds, sky reflections, asphalt that catches the sun, blades of grass near the car, detail and natural variation on grass, gravel and asphalt, a darker band of rubber along the racing line, relief from the mod's normal maps on roads, kerbs, walls and buildings |
+| High | Adds normal maps everywhere, cars included, shine on whatever the mod marks as metal, glass or gloss, lacquered paint, denser grass that reaches further, sharper shadows and shadows of far trees and buildings, finer shade where things meet, glow, and blurred edges at speed |
 
-If the frame rate drops, the game first thins out the grass and removes it, then lowers the resolution and then switches off the soft shade, glow and blur. The blur also stays off when the system asks for reduced motion, the grass stands still and there is half as much dust.
+If the frame rate drops, the game first thins out the grass and removes it, then lowers the resolution and then switches off the finer shade, glow and blur. The blur also stays off when the system asks for reduced motion, grass and trees stand still and there is half as much dust.
 
 **3D grass** can be switched off in Settings; Low never has it. Blades grow on every surface that looks like grass and can be seen, on the collision mesh or not, and take their colour from its texture. A material counts as grass by its name (`grass`, `turf`, `rasen` and so on), or, with vague names such as `terrain` and for whatever the collision mesh calls grass, when its texture is green or straw-coloured. The band of rubber needs an AI line, and is fainter where the road texture already has one.
+
+**Shade** is worked out from the track's own models while it loads: for the ground up to about 50 m beside the AI line (around the start when there is none) and for what stands on it, how much of the sky is hidden. Loading spends 1.2 seconds on it at most; on a long track the rest follows in small steps while you drive, nearest to the start first, and fades in. It dims only light from the sky, never the sun. Trees are told by their shader or name (`tree`, `bush`, `pine` and so on) and lit as round crowns, also where the mod's normals are those of flat cards.
 
 Tyres smoke when they are locked, spinning at a start or well sideways, and wheels trail dust on gravel, dirt and sand. The colour goes by the kind of surface the mod gives, not by its texture. For rivals it is worked out from how they move, up to 150 m away on High.
 

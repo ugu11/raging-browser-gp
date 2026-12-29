@@ -1,20 +1,23 @@
 import * as THREE from 'three';
 import { gpuSupport, type GpuSupport, type TextureLimits } from '../ac/materials.ts';
 import { wind } from '../ac/foliage.ts';
+import { FAR_CASTER } from '../ac/track.ts';
 import { PostChain } from './post.ts';
 import { CarView } from './view.ts';
 
 export type Quality = 'low' | 'medium' | 'high';
-interface Preset { pixelRatio: number; shadows: number; /** half the width of the shadowed area, metres */ reach: number; texture: number; anisotropy: number; far: number; shading: 0 | 1 | 2 }
+interface Preset { pixelRatio: number; shadows: number; /** half the width of the shadowed area, metres */ reach: number; /** the same for the coarse shadows of what stands far away */ beyond: number; texture: number; anisotropy: number; far: number; shading: 0 | 1 | 2 }
 const PRESETS: Record<Quality, Preset> = {
-  low: { pixelRatio: 1, shadows: 0, reach: 0, texture: 512, anisotropy: 2, far: 1500, shading: 0 },
-  medium: { pixelRatio: 1.5, shadows: 2048, reach: 65, texture: 1024, anisotropy: 4, far: 3000, shading: 1 },
-  high: { pixelRatio: 2, shadows: 4096, reach: 90, texture: 2048, anisotropy: 8, far: 5000, shading: 2 },
+  low: { pixelRatio: 1, shadows: 0, reach: 0, beyond: 0, texture: 512, anisotropy: 2, far: 1500, shading: 0 },
+  medium: { pixelRatio: 1.5, shadows: 2048, reach: 65, beyond: 0, texture: 1024, anisotropy: 4, far: 3000, shading: 1 },
+  high: { pixelRatio: 2, shadows: 4096, reach: 90, beyond: 340, texture: 2048, anisotropy: 8, far: 5000, shading: 2 },
 };
 const HORIZON = 0xd3d6d2;
 const SUN = new THREE.Vector3(0.62, 0.55, 0.42).normalize();
 /** The shadow map's own axes. */
 const ACROSS = new THREE.Vector3(0, 1, 0).cross(SUN).normalize(), UP = SUN.clone().cross(ACROSS);
+/** Moves a place to a whole number of texels of a shadow map. */
+function snap(at: THREE.Vector3, texel: number) { for (const axis of [ACROSS, UP]) { const d = at.dot(axis); at.addScaledVector(axis, Math.round(d / texel) * texel - d); } }
 
 const v3 = (v: THREE.Vector3) => `vec3(${v.toArray().map((x) => x.toFixed(4)).join(', ')})`;
 /** Light scattered around the sun. The sky and the haze share it, so distant hills melt into the right colour. */
@@ -24,7 +27,16 @@ Object.assign(THREE.ShaderChunk, {
   fog_vertex: THREE.ShaderChunk.fog_vertex.replace('vFogDepth = - mvPosition.z;', 'vFogDepth = - mvPosition.z; vFogDir = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;'),
   fog_pars_fragment: THREE.ShaderChunk.fog_pars_fragment.replace('varying float vFogDepth;', `varying float vFogDepth; varying vec3 vFogDir;\n${GLOW}`),
   fog_fragment: THREE.ShaderChunk.fog_fragment.replace('mix( gl_FragColor.rgb, fogColor, fogFactor )', 'mix( gl_FragColor.rgb, fogColor + sunGlow(normalize(vFogDir)), fogFactor )'),
-  // Shadows fade out towards the edge of the area that has them, instead of stopping at a line.
+  // Shadows fade out towards the edge of the area that has them, instead of stopping at a line. Where there is a second, coarser
+  // map of what stands far away, they fade into that one, and it into nothing. Only the first light shines.
+  lights_fragment_begin: THREE.ShaderChunk.lights_fragment_begin.replace('int i = 0; i < NUM_DIR_LIGHTS; i ++', 'int i = 0; i < 1; i ++')
+    .replace('directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;', `directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+		#if NUM_DIR_LIGHT_SHADOWS > 1
+		if ( receiveShadow ) {
+			float near = shadowEdge( vDirectionalShadowCoord[ 0 ].xy );
+			if ( near < 1.0 ) directLight.color *= mix( getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, 1.0, directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] ), 1.0, near );
+		}
+		#endif`),
   shadowmap_pars_fragment: THREE.ShaderChunk.shadowmap_pars_fragment.replaceAll('return mix( 1.0, shadow, shadowIntensity );', 'return mix( 1.0, shadow, shadowIntensity * shadowEdge( shadowCoord.xy ) );')
     .replace('float getShadow(', 'float shadowEdge( vec2 at ) { vec2 d = abs( at - 0.5 ) * 2.0; return 1.0 - smoothstep( 0.8, 0.98, max( d.x, d.y ) ); }\nfloat getShadow('),
 });
@@ -36,9 +48,11 @@ export class Stage {
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.3, 5000);
   readonly gpu: GpuSupport;
   quality: Quality;
-  private sun = new THREE.DirectionalLight(0xffe2b8, 4.6);
+  private sun = new THREE.DirectionalLight(0xffe2b8, 4.3);
+  /** Gives no light of its own, only the far shadows of `sun`. Drawn anew when the camera has moved on a good way. */
+  private distant = new THREE.DirectionalLight(0x000000, 0);
   /** Light from the open sky, which is what shadows are filled with. */
-  private fill = new THREE.HemisphereLight(0xbcd6f5, 0x6b6450, 1.05);
+  private fill = new THREE.HemisphereLight(0xbcd6f5, 0x6b6450, 1.65);
   private ahead = new THREE.Vector3();
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private post: PostChain | null = null;
@@ -59,7 +73,7 @@ export class Stage {
     this.quality = quality;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.04;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.gpu = gpuSupport(this.renderer.getContext());
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), new THREE.ShaderMaterial({
@@ -122,14 +136,30 @@ export class Stage {
     this.post = p.shading === 2 && this.renderer.extensions.has('EXT_color_buffer_float') ? new PostChain() : null;
     this.postOn = true;
     this.renderer.shadowMap.enabled = this.sun.castShadow = p.shadows > 0;
+    this.distant.removeFromParent(); this.distant.target.removeFromParent();
+    if (p.beyond) {
+      const d = this.distant.shadow;
+      this.distant.castShadow = true;
+      d.mapSize.set(2048, 2048);
+      d.camera.layers.set(FAR_CASTER);
+      Object.assign(d.camera, { left: -p.beyond, right: p.beyond, top: p.beyond, bottom: -p.beyond, near: 10, far: 1600 });
+      d.camera.updateProjectionMatrix();
+      d.bias = -0.0006; d.normalBias = 0.3; d.radius = 1.3;
+      d.autoUpdate = false;
+      this.distant.target.position.set(Infinity, 0, 0);
+      this.scene.add(this.distant, this.distant.target);
+    }
     if (p.shadows) {
       s.mapSize.set(p.shadows, p.shadows);
       s.map?.dispose();
       s.map = null;
       Object.assign(s.camera, { left: -p.reach, right: p.reach, top: p.reach, bottom: -p.reach, near: 10, far: 520 });
       s.camera.updateProjectionMatrix();
-      s.bias = -0.0004;
-      s.normalBias = 0.06;
+      // In metres it is little more than a texel, so that shadows start right where things touch the ground.
+      const texel = (p.reach * 2) / p.shadows;
+      s.bias = (-1.6 * texel) / 510;
+      s.normalBias = 1.6 * texel;
+      s.radius = 1.5;
     }
     this.scale = 1;
     this.size.w = 0;
@@ -166,6 +196,7 @@ export class Stage {
 
   /** Builds the shaders for everything in the scene now, so that the first frames do not stutter. */
   compile() {
+    this.distant.target.position.setX(Infinity); // another track
     this.renderer.setRenderTarget(this.post && this.postOn ? this.post.target : null);
     this.renderer.compile(this.scene, this.camera);
     this.renderer.setRenderTarget(null);
@@ -183,13 +214,21 @@ export class Stage {
     }
     this.camera.updateProjectionMatrix();
     // The shadowed area lies mostly ahead of the camera, and moves in whole texels so that shadow edges do not crawl.
-    const { shadows, reach } = PRESETS[this.quality];
+    const { shadows, reach, beyond } = PRESETS[this.quality];
     if (shadows) {
-      const texel = (reach * 2) / shadows, at = this.sun.target.position, snap = (axis: THREE.Vector3) => { const d = at.dot(axis); at.addScaledVector(axis, Math.round(d / texel) * texel - d); };
+      const at = this.sun.target.position;
       this.camera.getWorldDirection(this.ahead).setY(0);
       at.copy(focus).addScaledVector(this.ahead.normalize(), reach * 0.62);
-      snap(ACROSS); snap(UP);
+      snap(at, (reach * 2) / shadows);
       this.sun.position.copy(at).addScaledVector(SUN, 260);
+    }
+    if (beyond) {
+      const at = this.distant.target.position, x = focus.x + this.ahead.x * beyond * 0.7, z = focus.z + this.ahead.z * beyond * 0.7;
+      if (!(Math.hypot(at.x - x, at.z - z) < 60)) {
+        snap(at.set(x, focus.y, z), (beyond * 2) / 2048);
+        this.distant.position.copy(at).addScaledVector(SUN, 800);
+        this.distant.shadow.needsUpdate = true;
+      }
     }
     this.sky.material.uniforms.time!.value += dt;
     if (this.calm.matches) wind.value.y = 0; else wind.value.set(wind.value.x + dt, 1);

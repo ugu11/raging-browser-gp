@@ -29,6 +29,9 @@ export interface Track {
   dispose(): void;
 }
 
+/** Layer of what is worth a shadow even far away: trees, buildings and walls, not the ground. */
+export const FAR_CASTER = 1;
+
 const CELL = 220;
 const PHYSICAL = /^\d+/;
 
@@ -138,6 +141,7 @@ export async function loadTrack(pack: Pack, layout: string, gpu: GpuSupport, lim
     if (mesh.material.userData.leaf) puff(mesh.geometry);
     mesh.castShadow = b.cast && !mesh.material.transparent;
     mesh.receiveShadow = true;
+    if (mesh.castShadow && !mesh.material.userData.turf && !mesh.material.userData.paved) mesh.layers.enable(FAR_CASTER);
     mesh.matrixAutoUpdate = false;
     mesh.userData.far = b.lodIn > 0;
     group.add(mesh);

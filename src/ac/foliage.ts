@@ -3,6 +3,11 @@ import * as THREE from 'three';
 /** Seconds of wind, and how strong it is: 0 while the system asks for less motion. Moved on by the stage. */
 export const wind = { value: new THREE.Vector2(0, 1) };
 
+/** What the light of the day leaves of the colour of leaves and grass: a tint, and how much is not grey. Set by the stage. */
+export const greens = { value: new THREE.Vector4(1, 1, 1, 1) };
+/** The same for shaders. */
+export const GREENS = 'uniform vec4 greens; vec3 inLight(vec3 c) { return mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, greens.w) * greens.rgb; }';
+
 const step = 8;
 /**
  * Trees in mods are flat pictures on crossed cards, and light shows it. This turns the normals of every tree outwards from its
@@ -90,7 +95,9 @@ export const leafShader = (full: boolean) => (shader: Shader) => {
   // Less like paint, and as green as the grass is. Without shadows nothing darkens the inside of a crown, so all of it is a little darker.
   shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
       { vec3 c = diffuseColor.rgb; float lum = dot(c, vec3(0.3, 0.59, 0.11)), pure = 1.0 - min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), 0.001);
-        diffuseColor.rgb = mix(c, lum * vec3(0.72, 1.12, 0.6), 0.3 * smoothstep(0.5, 0.85, pure))${full ? '' : ' * 0.6'}; }`);
+        diffuseColor.rgb = mix(c, lum * vec3(0.72, 1.12, 0.6), 0.3 * smoothstep(0.5, 0.85, pure))${full ? '' : ' * 0.6'};
+        diffuseColor.rgb = inLight(diffuseColor.rgb); }`).replace('#include <common>', `#include <common>\n${GREENS}`);
+  shader.uniforms.greens = greens;
   if (!full) return;
   shader.uniforms.wind = wind;
   shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float sway; uniform vec2 wind;')

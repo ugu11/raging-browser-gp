@@ -4,6 +4,7 @@ import { edgeShader, leafShader } from './foliage.ts';
 import { groundShader } from './ground.ts';
 import type { Kn5, Kn5Material } from './kn5.ts';
 import { skyShader } from './shade.ts';
+import { plain, wetShader } from './wet.ts';
 import { coarseness, finishOf, groundOf, GREEN, judgeNormals, leafy, mapsOf, PAVED, pavedRoughness, reliefOf, type ReliefLayer } from './surface.ts';
 import { hasBand, layersOf, meanOf, Turf } from './turf.ts';
 
@@ -291,7 +292,9 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
     else if (shading) extend(mat, 'edge', edgeShader);
   }
   if (shading) extend(mat, 'sky', skyShader);
-  if (use !== 'track' || !shading || !ground) return mat;
+  if (use === 'track' && !shading && !blend && !cutout) plain(mat, paved ? 'paved' : ground ? groundOf(ground, driven, null) : null);
+  const dampen = () => { if (use === 'track' && shading && !blend) extend(mat, 'wet', wetShader); return mat; };
+  if (use !== 'track' || !shading || !ground) return dampen();
   const look = paved || driven || GREEN.test(ground) || groundOf(ground, false, null) ? await bank.glance(s.txDiffuse) : null;
   const kind = paved ? 'paved' : groundOf(ground, driven, look && meanOf(look));
   if (kind) {
@@ -299,6 +302,7 @@ export async function buildMaterial(kn5: Kn5, index: number, bank: TextureBank, 
     const colour = (layered ? 0.45 : 1) * (kind === 'loose' ? coarseness(ground) : /concrete|cement|beton/i.test(ground) ? 0.6 : 1);
     extend(mat, `ground-${kind}`, groundShader(kind, { colour, lean: relief.length ? 0.35 : kind === 'loose' ? coarseness(ground) : 1, rubber: look && hasBand(look) ? 0.7 : 1 }));
   }
+  else dampen();
   mat.userData.paved = kind === 'paved';
   if (kind === 'grass') {
     const names = layered && /multilayer/i.test(src.shader) ? layersOf(src) : [], [mask = null, ...layers] = await Promise.all((names.length ? [s.txMask, ...names] : []).map((n) => bank.glance(n)));

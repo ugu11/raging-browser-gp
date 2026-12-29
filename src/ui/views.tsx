@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { MAX_PLAYERS, MAX_QUALIFYING, RALLY_GAP, type Mode, type Result } from '../../shared/protocol.ts';
+import { MAX_PLAYERS, MAX_QUALIFYING, outlookOf, RALLY_GAP, type Mode, type Outlook, type Result, type Time, type Weather } from '../../shared/protocol.ts';
 import { isBuiltin } from '../builtin.ts';
 import { clock } from '../game/hud.ts';
 import type { Quality } from '../game/stage.ts';
@@ -84,6 +84,7 @@ function Home({ app }: P) {
       <h2>Practice alone</h2>
       <TrackRow app={app} choice={app.saved.track} onPick={() => app.open('tracks')} />
       <Times app={app} track={app.saved.track} />
+      <Outside outlook={app.saved} host set={(o) => app.setOutlook(o)} />
       <button class="wide" onClick={() => void app.practice()}>Drive</button>
     </div>
   </>;
@@ -111,6 +112,18 @@ const duration = (m: number) => [m >= 60 && `${Math.floor(m / 60)} h`, m % 60 &&
 function Stepper({ host, value, less, more, names, set }: { host: boolean; value: string; less?: number; more?: number; names: [string, string]; set: (v: number) => void }) {
   if (!host) return <b>{value}</b>;
   return <div class="stepper"><button aria-label={names[0]} disabled={less === undefined} onClick={() => set(less!)}>−</button><b>{value}</b><button aria-label={names[1]} disabled={more === undefined} onClick={() => set(more!)}>+</button></div>;
+}
+
+const DAYTIMES: [Time, string][] = [['day', 'Day'], ['sunset', 'Sunset']], SKIES: [Weather, string][] = [['clear', 'Clear'], ['overcast', 'Overcast'], ['rain', 'Rain']];
+/** Time of day and weather. Only the host can change them in a lobby. */
+function Outside({ outlook, host, set }: { outlook: Outlook; host: boolean; set: (o: Partial<Outlook>) => void }) {
+  const { time, weather } = outlookOf(outlook);
+  if (!host) return <div class="options"><span>Time of day</span><b>{DAYTIMES.find(([t]) => t === time)![1]}</b><span>Weather</span><b>{SKIES.find(([w]) => w === weather)![1]}</b></div>;
+  return <>
+    <div class="outside"><span>Time of day</span><div class="row" role="group" aria-label="Time of day">{DAYTIMES.map(([t, name]) => <button type="button" key={t} aria-pressed={t === time} onClick={() => set({ time: t })}>{name}</button>)}</div>
+      <span>Weather</span><div class="row" role="group" aria-label="Weather">{SKIES.map(([w, name]) => <button type="button" key={w} aria-pressed={w === weather} onClick={() => set({ weather: w })}>{name}</button>)}</div></div>
+    <p class="hint">This only changes how things look. Grip and lap times stay the same, also in the rain.</p>
+  </>;
 }
 
 function Lobby({ app }: P) {
@@ -147,6 +160,7 @@ function Lobby({ app }: P) {
       <span>Track limits</span>
       {host ? <button class="switch" role="switch" aria-label="Track limits" aria-checked={limits} onClick={() => app.setLobby({ limits: !limits })}>{limits ? 'On' : 'Off'}</button> : <b>{limits ? 'On' : 'Off'}</b>}
     </div>
+    <Outside outlook={l.settings} host={host} set={(o) => app.setOutlook(o)} />
     {sync.uploading && <p class="hint">Sending your mod to the lobby</p>}
     {l.phase === 'race' ? <p class="hint">A race is under way. You can join the next one.</p> : host
       ? <button class="primary wide" disabled={waiting > 0 || !sync.ready} onClick={() => app.net!.send({ t: 'start' })}>{waiting ? `Waiting for ${waiting} driver${waiting > 1 ? 's' : ''}` : qualifying && mode !== 'rally' ? 'Start qualifying' : 'Start race'}</button>

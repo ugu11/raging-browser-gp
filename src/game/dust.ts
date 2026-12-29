@@ -22,6 +22,7 @@ export const LOOKS = {
   stage: look(0xd9ccb6, 22, 0.45, 2.5, 3.6, 0.8, 0.35),
   trap: look(0xdbd4c4, 22, 0.45, 2.1, 2.8, 0.8, 0.3),
   grass: look(0x857b58, 9, 0.16, 0.8, 1.1, 0.3, 0.1),
+  spray: look(0xd5dce2, 32, 0.34, 2.1, 1.35, 0.42, 0.6),
 };
 export const lookOf = (s: Surface) => (s.kind === 'grass' ? LOOKS.grass : s.kind !== 'sand' ? LOOKS.smoke : looseRoad(s) ? LOOKS.stage : LOOKS.trap);
 
@@ -29,10 +30,12 @@ const ramp = THREE.MathUtils.smoothstep, clamp = THREE.MathUtils.clamp;
 const NOMINAL = 9.81 / 4;
 /**
  * How much a wheel throws up, 0 to 1. `slip` is how far the tyre is past its peak, or locked, and `spin` how much power it wastes, both 0 to 1.
+ * `wet`, 0 to 1: water keeps dust and smoke down, and on hard ground it flies up itself.
  * Full lock from a keyboard already has `slip` at 0.15 to 0.35 on tarmac, so smoke starts beyond that. Braking never shows in it, as the ABS holds.
  * On full throttle powerful cars waste some power out of every corner, so spinning tyres only smoke at a start.
  */
-export function stirred(s: Surface, slip: number, spin: number, speed: number, load: number) {
+export function stirred(s: Surface, slip: number, spin: number, speed: number, load: number, wet = 0) {
+  if (wet > 0.3) return isLoose(s) ? 0 : ramp(speed, 9, 58) * wet * (load > 0 ? 1 : 0);
   if (!isLoose(s)) return Math.max(ramp(slip, 0.42, 0.95) * ramp(speed, 5, 14), ramp(spin, 0.6, 1) * 0.5 * (1 - ramp(speed, 6, 14))) * Math.min(1, load / NOMINAL);
   slip = Math.max(slip, spin);
   const rolls = Math.max(ramp(speed, 2, 26), spin * 0.6);
@@ -104,6 +107,10 @@ export class Dust {
   private level = LEVELS.high;
   private calm = 1;
   private dt = 0;
+  private share = 1;
+  private wet = 0;
+  /** How wet the ground is at a place, if that is not the same everywhere: under a bridge it stays dry. */
+  wetness: ((at: THREE.Vector3) => number) | null = null;
   /** What rivals would like to lay per second, and the share of it there is room for. The own car always gets all it asks for. */
   private mine = 0;
   private wanted = 0;
@@ -199,12 +206,12 @@ export class Dust {
     this.mesh.visible = false;
   }
 
-  /** Starts a frame. `calm` halves the number of puffs, for people who asked for less motion. */
-  begin(quality: Quality, dt: number, calm = false) {
-    this.level = LEVELS[quality]; this.calm = calm ? 0.5 : 1;
+  /** Starts a frame. `calm` halves the number of puffs, for people who asked for less motion, and `share` is the part of spray that the frame rate leaves. */
+  begin(quality: Quality, dt: number, calm = false, share = 1) {
+    this.level = LEVELS[quality]; this.calm = calm ? 0.5 : 1; this.share = share;
     this.dt = dt;
     this.clock += dt;
-    this.room = clamp((this.level.max / 3.5 - this.mine) / Math.max(1, this.wanted), 0, 1);
+    this.room = clamp(((this.level.max * share) / 3.5 - this.mine) / Math.max(1, this.wanted), 0, 1);
     this.mine = this.wanted = 0;
     this.fresh = 0;
     if (this.next >= this.level.max) this.next = 0;
@@ -212,6 +219,7 @@ export class Dust {
   /** The car driven here, drawn at `position`. */
   own(car: CarPhysics, position: THREE.Vector3, rotation: THREE.Quaternion) {
     up.set(0, 1, 0).applyQuaternion(rotation);
+    this.wet = this.wetness?.(position) ?? 0;
     for (let i = 0; i < 4; i++) {
       point.copy(car.shape.contacts[i]!).applyQuaternion(rotation).add(position).addScaledVector(up, -car.gaps[i]!);
       const driven = car.specs.drive !== (i < 2 ? 'RWD' : 'FWD'), spin = driven ? spinOf(car.slips[i]!, car.angles[i]!, car.peak, car.wheelspin) : 0;
@@ -222,6 +230,7 @@ export class Dust {
   rival(r: Rival, collider: Collider, eye: THREE.Vector3) {
     const { trail, velocity, rotation, position } = r, { contacts } = r.ahead.shape, { range } = this.level, d = position.distanceTo(eye);
     if (!r.state || d > range) { trail.clear(); return; }
+    this.wet = this.wetness?.(position) ?? 0;
     up.set(0, 1, 0).applyQuaternion(rotation);
     const i = (trail.turn = (trail.turn + 1) % 4);
     at.copy(contacts[i]!).applyQuaternion(rotation).add(position).addScaledVector(up, 0.9);
@@ -275,7 +284,7 @@ export class Dust {
 
   /** Lays what one wheel throws up between the last frame and this one. Returns the puffs per second it asked for. */
   private wheel(w: Trace, front: boolean, to: THREE.Vector3, normal: THREE.Vector3, under: Surface | null, slip: number, spin: number, load: number, velocity: THREE.Vector3, share: number) {
-    const { dt, level } = this, speed = velocity.length(), was = w.under, many = level.rate * this.calm;
+    const { dt, level, wet } = this, speed = velocity.length(), was = w.under;
     // Further than it can have driven: it was put there.
     if (w.known && w.at.distanceTo(to) > speed * dt * 2 + 2) { w.known = false; w.heat = w.due = w.air = 0; }
     const from = w.known;
@@ -283,13 +292,13 @@ export class Dust {
     w.under = under;
     if (!under) { w.air += dt; w.due = 0; w.heat = 0; w.fall.copy(velocity); }
     else {
-      const l = lookOf(under), amount = stirred(under, slip, spin, speed, load);
+      const l = wet > 0.3 && !isLoose(under) ? LOOKS.spray : lookOf(under), amount = stirred(under, slip, spin, speed, load, wet), many = level.rate * this.calm * (l === LOOKS.spray ? this.share : 1);
       // Rubber takes a moment to get hot enough, so a twitch does not smoke.
       w.heat += (amount - w.heat) * (1 - Math.exp(-dt * (amount > w.heat ? 5 : 9)));
       const much = l === LOOKS.smoke ? Math.min(amount, w.heat) : amount;
       if (from) {
         const into = w.air > 0.12 ? -w.fall.dot(normal) : 0, drops = isLoose(under) && was && !isLoose(was) ? ramp(speed, 6, 25) * 0.6 : 0;
-        const thump = Math.max(ramp(into, 1.6, 6) * (isLoose(under) ? 1 : 0.45), drops);
+        const thump = wet > 0.3 && isLoose(under) ? 0 : Math.max(ramp(into, 1.6, 6) * (isLoose(under) ? 1 : 0.45), drops);
         if (thump > 0.03) for (let k = Math.ceil(5 * many * share * thump); k > 0; k--) this.puff(l, to, normal, velocity, 0.5 + thump, 2.5, 0);
         if (much > 0.02) {
           asked = l.rate * (front ? 0.45 : 1) * (0.35 + 0.65 * much) * many;

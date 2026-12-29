@@ -13,6 +13,7 @@ import { Grass, GRASS, lawnOf } from './grass.ts';
 import { Input } from './input.ts';
 import { CarPhysics, collideCars, STEP, type Controls } from './physics.ts';
 import { RacingLine } from './racing-line.ts';
+import { Rain } from './rain.ts';
 import { RemoteCar, RESET_GRACE } from './remote.ts';
 import { SkidMarks } from './skid.ts';
 import { placeSound, Sound } from './audio.ts';
@@ -38,7 +39,7 @@ export interface OnlineLink {
   status(): string;
 }
 const COAST: Controls = { throttle: 0, brake: 0.35, steer: 0, handbrake: false };
-const across = new THREE.Vector3(), contact = new THREE.Vector3(), noseOf = new THREE.Vector3();
+const across = new THREE.Vector3(), contact = new THREE.Vector3(), noseOf = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1);
 
 /** Ground that rubber squeals and leaves marks on. */
 const hard = (s: Surface | null) => s?.kind === 'road' || s?.kind === 'kerb';
@@ -69,6 +70,9 @@ export class RaceSession {
   private remotes = new Map<number, RemoteCar & { name: string; pace: Pace; delay: number; trail: Trail }>();
   private skids = new SkidMarks();
   private dust = new Dust();
+  private rain = new Rain();
+  /** What the car keeps the rain out of: half its width, its height, tail and nose. */
+  private cabin: THREE.Vector4;
   private sound: Sound;
   private pace = new Pace();
   private air: Air = { tow: 0, dirty: 0, push: 0 };
@@ -96,6 +100,7 @@ export class RaceSession {
   private airborne = 0;
   private pos = new THREE.Vector3();
   private rot = new THREE.Quaternion();
+  private box = new THREE.Matrix4();
 
   constructor(stage: Stage, track: Track, drivers: Driver[], format: Format | null, link: OnlineLink | null, volume: number, onMenu: () => void) {
     this.stage = stage; this.track = track; this.link = link;
@@ -114,7 +119,11 @@ export class RaceSession {
     if (this.qualifying) this.tracker = new LapTracker(track, spawn, format!.qualifying, 0, true);
     else this.tracker = new LapTracker(track, this.rally ? track.spawns[0]! : spawn, !format || format.mode === 'endurance' ? 0 : this.rally ? 1 : format.laps, format?.mode === 'endurance' ? format.minutes * 60 : 0);
     this.limits = new TrackLimits(track, this.tracker, link?.limits === false ? 'off' : link && !this.qualifying ? 'race' : 'lap');
-    stage.scene.add(track.group, this.view.root, this.skids.mesh, this.dust.mesh);
+    stage.scene.add(track.group, this.view.root, this.skids.mesh, this.dust.mesh, this.rain.mesh);
+    stage.rain = stage.conditions.rain ? this.rain : null;
+    const { shape } = this.me.model;
+    this.cabin = new THREE.Vector4(shape.halfWidth + 0.1, shape.height + 0.1, shape.rear - 0.1, shape.front + 0.1);
+    this.dust.wetness = (at) => stage.conditions.wet * (track.shade?.rained(at.x, at.y + 1, at.z) ?? 1);
     for (const d of drivers) {
       if (d.me) continue;
       const r = Object.assign(new RemoteCar(d.model, d.name, spawnOf(d)), { name: d.name, pace: new Pace(), delay: delayOf(d), trail: new Trail() });
@@ -300,12 +309,14 @@ export class RaceSession {
     across.set(1, 0, 0).applyQuaternion(this.rot);
     for (const i of [0, 1, 2, 3]) {
       contact.copy(car.shape.contacts[i]!).applyQuaternion(this.rot).add(this.pos);
-      // Rubber only stays on hard ground, whatever the other wheels are on.
-      this.skids.mark(i, car.slips[i]! > 0.4 && hard(car.under[i]!) && car.gaps[i]! < 0.08 && Math.abs(speed) > 1, contact, across);
+      // Rubber only stays on hard ground, whatever the other wheels are on, and not where it is wet.
+      this.skids.mark(i, car.slips[i]! > 0.4 && hard(car.under[i]!) && car.gaps[i]! < 0.08 && Math.abs(speed) > 1 && !this.stage.conditions.wet, contact, across);
     }
-    dust.begin(this.stage.quality, dt, this.stage.calm.matches);
+    const { camera: cam, conditions, quality, calm } = this.stage;
+    dust.begin(quality, dt, calm.matches, this.rain.share);
     dust.own(car, this.pos, this.rot);
-    const cam = this.stage.camera;
+    this.rain.update(cam, car.velocity, conditions, quality, calm.matches, this.box.compose(this.pos, this.rot, ONE), this.cabin, dt);
+    sound.rain(conditions.rain * (this.track.shade?.rained(cam.position.x, cam.position.y, cam.position.z) ?? 1));
     cam.getWorldDirection(noseOf);
     for (const [slot, r] of this.remotes) {
       const at = placeSound(cam.position, noseOf, car.velocity, r.position, r.velocity), st = r.state;
@@ -323,6 +334,8 @@ export class RaceSession {
     this.view.dispose();
     this.skids.dispose();
     this.dust.dispose();
+    this.rain.dispose();
+    this.stage.rain = null;
     this.guide?.dispose();
     this.setGrass(false);
     for (const r of this.remotes.values()) r.view.dispose();

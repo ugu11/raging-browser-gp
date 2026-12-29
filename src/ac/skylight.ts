@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { INNER, LAYER, noSky, PX, sky, TABLE, TALL } from './shade.ts';
 import type { Track } from './track.ts';
 
+const { smoothstep } = THREE.MathUtils;
+
 /** Squares of ground at most. With their table that is 32 MB. */
 const MOST = 510;
 /** Metres beside the line that get shade, and how far away something still counts. */
@@ -114,11 +116,21 @@ export class Skylight {
   dispose() { if (sky.map.value === this.texture) noSky(); this.texture.dispose(); }
 
   /** What is left of the light at a place, 0..1, as the ground gets it. For tests, and 1 where nothing is known. */
-  at(x: number, z: number, up: 0 | 3 = 0): number {
-    const { side, origin, data } = this, u = x / side - origin[0], v = z / side - origin[1], i = Math.floor(u), j = Math.floor(v), o = (j * LAYER + i) * 4;
-    if (i < 0 || j < 0 || i >= LAYER || j >= LAYER || !data[o + 2]) return 1;
-    const slot = data[o]! + data[o + 1]! * 256, px = (slot % 2) * PX + 1 + Math.floor((u - i) * INNER), py = (Math.floor(slot / 2) % 2) * PX + 1 + Math.floor((v - j) * INNER);
-    return data[((TABLE + Math.floor(slot / 4)) * LAYER * LAYER + py * LAYER + px) * 4 + (up ? 1 : 0)]! / 255;
+  at(x: number, z: number, up: 0 | 3 = 0): number { const t = this.find(x, z); return t ? this.data[t.texel + (up ? 1 : 0)]! / 255 : 1; }
+  /** Whether rain gets to a place, 0..1: not under a bridge or a roof. The same as `rainedOn` in shade.ts. */
+  rained(x: number, y: number, z: number): number {
+    const t = this.find(x, z), { data } = this;
+    if (!t) return 1;
+    const b = LAYER * LAYER * 4 + t.square, ground = this.low + (data[b]! + data[b + 1]! * 256) * 0.125 + (data[t.texel + 3]! / 255) * data[t.square + 3]!, over = y - ground - (data[t.texel + 2]! / 255) * TALL;
+    const open = Math.max(smoothstep(data[t.texel + 1]! / 255, 0.35, 0.65), smoothstep(over, -2, -1));
+    return 1 + (open - 1) * (data[t.square + 2]! / 255);
+  }
+  /** Where the table and the picture have a place, as offsets into the data. */
+  private find(x: number, z: number) {
+    const { side, origin, data } = this, u = x / side - origin[0], v = z / side - origin[1], i = Math.floor(u), j = Math.floor(v), square = (j * LAYER + i) * 4;
+    if (i < 0 || j < 0 || i >= LAYER || j >= LAYER || !data[square + 2]) return null;
+    const slot = data[square]! + data[square + 1]! * 256, px = (slot % 2) * PX + 1 + Math.floor((u - i) * INNER), py = (Math.floor(slot / 2) % 2) * PX + 1 + Math.floor((v - j) * INNER);
+    return { square, texel: ((TABLE + Math.floor(slot / 4)) * LAYER * LAYER + py * LAYER + px) * 4 };
   }
 
   private *run({ group, spline, spawns }: Source): Generator<void> {

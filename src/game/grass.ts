@@ -3,10 +3,12 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import type { Collider } from '../ac/collider.ts';
 import type { Mip } from '../ac/dds.ts';
+import { greens, wind } from '../ac/foliage.ts';
 import { blades, patches, TURF_TINT } from '../ac/ground.ts';
 import { skyShader } from '../ac/shade.ts';
 import type { Spline } from '../ac/spline.ts';
 import type { Track } from '../ac/track.ts';
+import { wet } from '../ac/wet.ts';
 import type { Turf } from '../ac/turf.ts';
 
 /** `reach`: metres to where the last blades are; `dense`: tufts per square metre underfoot; `blades` in each; `pace`: places tried per second. */
@@ -176,7 +178,7 @@ export class Grass {
   private side: number;
   private order: number[];
   private material: THREE.MeshLambertMaterial;
-  private uniforms = { shown: { value: 0 }, reach: { value: 0 }, wind: { value: new THREE.Vector2() }, car: { value: new THREE.Vector4() }, nose: { value: new THREE.Vector2(0, 1) }, gPatches: { value: patches() } };
+  private uniforms = { shown: { value: 0 }, reach: { value: 0 }, wind: { value: new THREE.Vector2() }, car: { value: new THREE.Vector4() }, nose: { value: new THREE.Vector2(0, 1) }, gPatches: { value: patches() }, greens, wet };
   private last = new THREE.Vector3(1e9, 0, 0);
   private ahead = new THREE.Vector3();
   private spot: Spot = { point: new THREE.Vector3(), normal: new THREE.Vector3(), colour: new THREE.Color() };
@@ -285,7 +287,7 @@ export class Grass {
     u.shown.value = this.shown;
     blades.value.set(0.24 * Math.min(1, this.shown * 1.5), reach);
     if (!calm) u.wind.value.x += dt;
-    u.wind.value.y = calm ? 0 : 1;
+    u.wind.value.y = calm ? 0 : wind.value.y;
     corner.set(0, 0, 1).applyQuaternion(facing);
     const l = Math.hypot(corner.x, corner.z) || 1;
     u.nose.value.set(corner.x / l, corner.z / l);
@@ -313,7 +315,7 @@ function bladeMaterial(uniforms: Record<string, THREE.IUniform>) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
-      attribute vec4 blade, at, look, lean; varying vec3 vTint; uniform float shown, reach; uniform vec2 wind, nose; uniform vec4 car;
+      attribute vec4 blade, at, look, lean; varying vec3 vTint; uniform float shown, reach; uniform vec2 wind, nose; uniform vec4 car; uniform vec3 wet;
       ${TURF_TINT}`)
       .replace('#include <beginnormal_vertex>', `
       vec3 ground = vec3(lean.x, sqrt(max(0.05, 1.0 - dot(lean.xy, lean.xy))), lean.y), root = (modelMatrix * vec4(at.xyz, 1.0)).xyz;
@@ -333,6 +335,7 @@ function bladeMaterial(uniforms: Record<string, THREE.IUniform>) {
       transformed.xz += vec2(-face.y, face.x) * blade.x * grown * (0.0055 + far * 0.0005) * sqrt(look.w * 4.0);
       transformed += tall * (ground + vec3(face.x, 0.0, face.y) * blade.z) + step(0.001, position.y) * tall * blow * vec3(0.8, 0.0, 0.6);
       vec3 tone = turfTint(look.rgb * look.rgb, root.xz);
+      tone *= 1.0 - 0.24 * wet.x;
       // Dark at the foot, light at the tip, and on the whole as bright as the ground. Evens out where only the whole can be seen.
       vTint = tone * mix(position.y > 0.0 ? blade.w * vec3(1.46, 1.44, 1.15) : vec3(0.6, 0.64, 0.6), vec3(1.0), smoothstep(10.0, 45.0, far) * 0.75);`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vTint;')

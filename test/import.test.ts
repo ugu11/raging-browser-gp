@@ -139,10 +139,10 @@ describe('mod import', () => {
       return (await importMods(await openArchive(f), f.name, () => {})).packs[0]!.manifest.specs!;
     };
     const good = await specs({
-      brakes: '[DATA]\nMAX_TORQUE=2400\nFRONT_SHARE=0.64', drivetrain: '[TRACTION]\nTYPE=AWD\n[AWD]\nFRONT_SHARE=35\n[GEARBOX]\nCHANGE_UP_TIME=120',
+      brakes: '[DATA]\nMAX_TORQUE=2400\nFRONT_SHARE=0.64', drivetrain: '[TRACTION]\nTYPE=AWD\n[DIFFERENTIAL]\nPOWER=0\n[AWD]\nFRONT_SHARE=35\nREAR_DIFF_POWER=0.8\n[GEARBOX]\nCHANGE_UP_TIME=120',
       engine: '[ENGINE_DATA]\nLIMITER=7000\n[COAST_REF]\nRPM=7000\nTORQUE=70\n[TURBO_0]\nMAX_BOOST=1.4\nWASTEGATE=1.1',
     });
-    expect(good).toMatchObject({ brakeFront: 0.64, driveFront: 0.35, shift: 0.12, turbo: 1.1 });
+    expect(good).toMatchObject({ brakeFront: 0.64, driveFront: 0.35, shift: 0.12, turbo: 1.1, diff: 0.8 });
     expect(good.coast).toBeCloseTo((70 * 7000 * Math.PI) / 30 / 1200 / 60);
     const drifter = await specs({
       car: '[BASIC]\nTOTALMASS=1200\n[CONTROLS]\nSTEER_LOCK=810\nSTEER_RATIO=-15', drivetrain: '[TRACTION]\nTYPE=RWD\n[DIFFERENTIAL]\nPOWER=0.95\nCOAST=0.9',
@@ -150,7 +150,7 @@ describe('mod import', () => {
     });
     expect(drifter).toMatchObject({ diff: 0.95, lock: 54, camber: -5.5 });
     expect(drifter.toe).toBeCloseTo(0.31);
-    for (const k of ['diff', 'lock', 'camber', 'toe'] as const) expect(k in good, k).toBe(false);
+    for (const k of ['lock', 'camber', 'toe'] as const) expect(k in good, k).toBe(false);
     const odd = await specs({ brakes: '[DATA]\nFRONT_SHARE=640', drivetrain: '[TRACTION]\nTYPE=RWD\n[AWD]\nFRONT_SHARE=35\n[GEARBOX]\nCHANGE_UP_TIME=0', engine: '[COAST_REF]\nTORQUE=-900\n[TURBO_0]\nMAX_BOOST=x' });
     for (const k of ['brakeFront', 'driveFront', 'shift', 'coast', 'turbo'] as const) expect(k in odd, k).toBe(false);
   });

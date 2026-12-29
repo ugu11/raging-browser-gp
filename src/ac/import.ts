@@ -1,3 +1,4 @@
+import { readAcd } from './acd.ts';
 import type { SourceFile } from './archive.ts';
 import { readBank, wavOf } from './bank.ts';
 import { classOf } from './class.ts';
@@ -79,6 +80,7 @@ class Files {
     this.list = list;
     this.map = new Map(list.map((f) => [f.path.toLowerCase(), f]));
   }
+  add(path: string, data: Uint8Array<ArrayBuffer>) { this.map.set(path, { path, size: data.length, read: async () => data }); }
   get(p: string) { return this.map.get(p.toLowerCase()); }
   async json(p: string) { const f = this.get(p); return f ? parseLooseJson(decodeText(await bytes(f))) : {}; }
   async ini(p: string): Promise<Ini> { const f = this.get(p); return f ? parseIni(decodeText(await bytes(f))) : {}; }
@@ -111,6 +113,7 @@ async function buildCar(id: string, list: SourceFile[], warn: (msg: string) => v
   if (!main) throw new Error('no car model found');
   parseKn5(await whole(main)); // fail now rather than on the grid
   const ui = await files.json('ui/ui_car.json');
+  await unpackData(id, files, main.path, warn);
 
   const skins: string[] = [], keep = [main];
   let budget = SKIN_BUDGET;
@@ -128,8 +131,20 @@ async function buildCar(id: string, list: SourceFile[], warn: (msg: string) => v
   return Pack.build({ kind: 'car', id, name: String(ui.name || id), author: ui.author ? String(ui.author) : undefined, skins, specs: await carSpecs(id, files, ui) }, [...await collect(keep), ...sounds]);
 }
 
+/** The data files a car's figures come from. */
+const FIGURES = ['car', 'engine', 'drivetrain', 'tyres', 'suspensions', 'brakes'];
+/** Lets the figures be read out of a packed data file. Nothing of it is kept or sent on. */
+async function unpackData(id: string, files: Files, main: string, warn: (msg: string) => void) {
+  const packed = files.get('data.acd');
+  if (!packed || files.get('data/car.ini')) return;
+  const banks = files.list.map((f) => /^sfx\/([^/]+)\.bank$/i.exec(f.path)?.[1]).filter((n) => n !== undefined);
+  const data = readAcd(await bytes(packed), [id, main.replace(/\.kn5$/i, ''), ...banks], (n) => FIGURES.some((f) => n === `${f}.ini`));
+  if (data) for (const [name, d] of data) files.add(`data/${name}`, d);
+  else warn('its physics data is locked, or its folder was renamed, so it drives like a typical car of its type');
+}
+
 async function carSpecs(id: string, files: Files, ui: Record<string, any>): Promise<CarSpecs> {
-  const [car, engine, drivetrain, tyres, suspension, brakes] = await Promise.all(['car', 'engine', 'drivetrain', 'tyres', 'suspensions', 'brakes'].map((n) => files.ini(`data/${n}.ini`))) as [Ini, Ini, Ini, Ini, Ini, Ini];
+  const [car, engine, drivetrain, tyres, suspension, brakes] = await Promise.all(FIGURES.map((n) => files.ini(`data/${n}.ini`))) as [Ini, Ini, Ini, Ini, Ini, Ini];
   const s = ui.specs ?? {};
   const clamp = (v: number | undefined, lo: number, hi: number, d: number) => (v && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
   const weight = num(car.BASIC?.TOTALMASS) ?? num(s.weight), mass = clamp(weight, 300, 8000, 1300);
@@ -175,7 +190,8 @@ async function carSpecs(id: string, files: Files, ui: Record<string, any>): Prom
     brakeFront: share(num(brakes.DATA?.FRONT_SHARE)), driveFront: drive === 'AWD' ? share(num(drivetrain.AWD?.FRONT_SHARE)) : undefined,
     // Newton metres at the crankshaft, at the revs the mod names.
     coast: sane(((num(engine.COAST_REF?.TORQUE) ?? 0) * rolling) / mass / top, 0.1, 6), shift: sane((num(drivetrain.GEARBOX?.CHANGE_UP_TIME) ?? 0) / 1000, 0.01, 1),
-    diff: drivetrain.DIFFERENTIAL ? sane(num(drivetrain.DIFFERENTIAL.POWER), 0, 1) : undefined,
+    // With all-wheel drive the rear one is listed elsewhere, and [DIFFERENTIAL] means nothing.
+    diff: sane(num(drive === 'AWD' ? drivetrain.AWD?.REAR_DIFF_POWER : drivetrain.DIFFERENTIAL?.POWER), 0, 1),
     // Turns of the steering wheel over the ratio of the rack.
     lock: sane((num(car.CONTROLS?.STEER_LOCK) ?? 0) / Math.abs(num(car.CONTROLS?.STEER_RATIO) || 1), 10, 75),
     camber: sane(num(suspension.FRONT?.STATIC_CAMBER), -12, 3),

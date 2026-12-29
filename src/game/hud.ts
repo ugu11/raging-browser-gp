@@ -12,6 +12,8 @@ export const countdown = (s: number) => {
   return h ? `${h}:${two(Math.floor(n / 60) % 60)}:${two(n % 60)}` : `${Math.floor(n / 60)}:${two(n % 60)}`;
 };
 export const pointsText = (p: number | null | undefined) => (p == null ? '–' : p.toLocaleString('en'));
+/** A record: whose, and in how many ms. */
+export interface Mark { name: string; time: number }
 export interface Standing { name: string; me: boolean; /** The highest is first. */ rank: number; x: number; z: number; done: boolean; offline: boolean; /** Seconds or laps to the player, minus when ahead. */ gap: string }
 
 /** Driving overlay. Plain DOM writes, throttled, so it never competes with the renderer. */
@@ -27,7 +29,8 @@ export class Hud {
     this.el.className = 'hud';
     this.el.innerHTML = `
       <ol class="board" data-id="board"></ol>
-      <div class="timing"><div data-id="leftRow" hidden><span>Time left</span><b data-id="left"></b></div><div><span data-id="lapLabel">Lap</span><b data-id="lap"></b></div><div><span data-id="nowLabel"></span><b data-id="now"></b></div><div data-id="lastRow"><span data-id="lastLabel"></span><b data-id="last"></b></div><div data-id="bestRow"><span data-id="bestLabel">Best</span><b data-id="best"></b></div><div data-id="limitsRow" hidden><span>Track limits</span><b data-id="limits"></b></div><div data-id="penaltyRow" hidden><span>Penalty</span><b data-id="penalty"></b></div></div>
+      <div class="timing"><div data-id="leftRow" hidden><span>Time left</span><b data-id="left"></b></div><div><span data-id="lapLabel">Lap</span><b data-id="lap"></b></div><div><span data-id="nowLabel"></span><b data-id="now"></b></div><div data-id="lastRow"><span data-id="lastLabel"></span><b data-id="last"></b></div><div data-id="bestRow"><span data-id="bestLabel">Best</span><b data-id="best"></b></div><div data-id="limitsRow" hidden><span>Track limits</span><b data-id="limits"></b></div><div data-id="penaltyRow" hidden><span>Penalty</span><b data-id="penalty"></b></div>
+        <div data-id="worldRow" class="record" hidden><span>World record <i data-id="worldBy"></i></span><b data-id="world"></b></div><div data-id="carRow" class="record" hidden><span>With this car <i data-id="carBy"></i></span><b data-id="car"></b></div></div>
       <div class="lights" data-id="lights" hidden><i></i><i></i><i></i><i></i><i></i></div>
       <p class="note" data-id="note" role="status"></p>
       <canvas class="map" data-id="map"></canvas>
@@ -77,6 +80,14 @@ export class Hud {
     this.set('note', text);
     clearTimeout(this.noteTimer);
     if (seconds) this.noteTimer = window.setTimeout(() => this.set('note', ''), seconds * 1000);
+  }
+  /** The best laps anyone drove here, and with this car. Null where nobody has yet. */
+  records(world: Mark | null, car: Mark | null) {
+    for (const [id, m] of [['world', world], ['car', car]] as const) {
+      this.$[`${id}Row`]!.hidden = false;
+      this.set(id, m ? clock(m.time / 1000) : 'None yet');
+      this.set(`${id}By`, m?.name ?? '');
+    }
   }
   frame(speed: number, rpm: number, maxRpm: number, gear: number, tow: number) {
     this.$.tow!.hidden = tow < (this.$.tow!.hidden ? 0.25 : 0.15);

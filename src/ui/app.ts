@@ -146,10 +146,30 @@ export class App {
     if (!this.driver) return;
     try {
       const r = await account.addTime({ track, car: car.name, carKey: car.key, time: Math.round(lap * 1000), lap: trace ? String(trace) : undefined });
-      if (r.improved) this.say(`${clock(r.time / 1000)} saved. You are number ${r.rank} on ${track.name}`);
+      if (r.rank === 1 && r.improved) this.say(`${clock(r.time / 1000)} saved. A new world record on ${track.name}`);
+      else if (r.improved) this.say(`${clock(r.time / 1000)} saved. You are number ${r.rank} on ${track.name}`);
       else if (r.car?.improved) this.say(`${clock(r.car.time / 1000)} saved. You are number ${r.car.rank} on ${track.name} with this car`);
+      if (r.improved || r.car?.improved) await this.readRecords().catch(() => {});
     } catch (e) { this.say(`Lap not saved. ${(e as Error).message}`); }
   }
+
+  /** Shows the best laps of anyone while driving against the clock. */
+  private async followRecords(session: RaceSession, track: TrackChoice, car: CarChoice) {
+    if (!session.hot) return;
+    this.readRecords = async () => {
+      if (!account.enabled) await account.check();
+      if (!account.enabled) return false;
+      const [all, own] = await Promise.all([account.board(track), account.board(track, car.name)]);
+      if (this.session === session) session.hud.records(all.rows[0] ?? null, own.rows[0] ?? null);
+      return true;
+    };
+    // The server may still be waking up. After that others seldom set a record, and every look costs database reads.
+    while (this.session === session) {
+      const known = !document.hidden && (await this.readRecords().catch(() => false));
+      await new Promise((r) => setTimeout(r, known ? 300_000 : 30_000));
+    }
+  }
+  private readRecords: () => Promise<boolean> = async () => false;
 
   // Preferences ---------------------------------------------------------------------------------
   setName(name: string) { this.saved.name = name.slice(0, 20); this.save(); this.changed(); }
@@ -331,6 +351,7 @@ export class App {
       const session = this.session;
       session.onPersonal = (lap) => void keepLap(choice, mine.car, lap);
       void bestLap(choice, mine.car).then((lap) => { if (lap && lap.time < (session.personal?.time ?? Infinity)) session.personal = lap; });
+      void this.followRecords(session, choice, mine.car);
       this.stage.compile();
       return true;
     } catch (e) {

@@ -87,6 +87,10 @@ export function edgeShader(shader: Shader) {
 export const leafShader = (full: boolean) => (shader: Shader) => {
   // One normal for both sides, and in the middle of what is seen the crown bulges towards the viewer.
   shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(normalize(vNormal) + vec3(0.0, 0.0, 0.55)), nonPerturbedNormal = normal;');
+  // Less like paint, and as green as the grass is. Without shadows nothing darkens the inside of a crown, so all of it is a little darker.
+  shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      { vec3 c = diffuseColor.rgb; float lum = dot(c, vec3(0.3, 0.59, 0.11)), pure = 1.0 - min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), 0.001);
+        diffuseColor.rgb = mix(c, lum * vec3(0.72, 1.12, 0.6), 0.3 * smoothstep(0.5, 0.85, pure))${full ? '' : ' * 0.6'}; }`);
   if (!full) return;
   shader.uniforms.wind = wind;
   shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float sway; uniform vec2 wind;')
@@ -112,10 +116,6 @@ export const leafShader = (full: boolean) => (shader: Shader) => {
         reflectedLight.directDiffuse += directLight.color * BRDF_Lambert(c) * (front * 0.8 + through * vec3(0.75, 1.2, 0.5));
       }
       #undef RE_Direct
-      #define RE_Direct RE_Direct_Leaf`)
-    // Less like paint, and as green as the grass is.
-    .replace('#include <color_fragment>', `#include <color_fragment>
-      { vec3 c = diffuseColor.rgb; float lum = dot(c, vec3(0.3, 0.59, 0.11)), pure = 1.0 - min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), 0.001);
-        diffuseColor.rgb = mix(c, lum * vec3(0.72, 1.12, 0.6), 0.3 * smoothstep(0.5, 0.85, pure)); }`);
+      #define RE_Direct RE_Direct_Leaf`);
   edgeShader(shader);
 };

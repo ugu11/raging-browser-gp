@@ -1,4 +1,4 @@
-// Drives an endurance race, a rally stage and qualifying with two browsers each. Run `npm run build` first.
+// Drives an endurance race, a rally stage, a drift event and qualifying with two browsers each. Run `npm run build` first.
 // Name one of them to run only that: node test/modes.mjs rally
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync } from 'node:fs';
@@ -87,6 +87,52 @@ const races = {
     assert.deepEqual(r.names, ['Bo', 'Ana']);
     assert.match(r.times[1], /^\+\d+\.\d{3}$/);
     console.log('rally: the fastest wins, whoever set off first', r.times.join(', '));
+  },
+  async drift() {
+    const [a, b] = await lobby('Drift');
+    for (const name of ['Car contact', 'Track limits', 'Qualifying']) assert.equal(await a.locator('.options').getByText(name).count(), 0);
+    await button(a, 'Fewer runs').click();
+    await b.locator('.options b', { hasText: /^2$/ }).waitFor();
+    await a.getByText('How to drift').click();
+    await a.screenshot({ path: `${out}/drift-lobby.png` });
+    await go(a, b);
+    // Along the course with the tail out one way, then the other. Ana loses her first slides against a wall.
+    const drift = (p, metres, degrees, crash) => p.evaluate(([metres, degrees, crash]) => {
+      const s = app.session, line = s.track.spline, real = s.car.step.bind(s.car);
+      let at = null;
+      window.laps = 0;
+      s.onBest = () => window.laps++; // what would go on the leaderboard
+      s.car.step = (c) => {
+        real(c);
+        if (!s.started || s.tracker.finished) return;
+        at ??= line.locate(...s.car.position.toArray()).s;
+        at += metres;
+        const q = line.sample(at), leg = at % 260, turn = (leg < 60 ? degrees : leg < 80 ? 0 : leg < 130 ? -degrees : 0) * Math.PI / 180;
+        s.car.position.set(q.x, q.y + 0.1, q.z);
+        s.car.rotation.setFromAxisAngle({ x: 0, y: 1, z: 0 }, q.heading + turn);
+        s.car.velocity.set(Math.sin(q.heading), 0, Math.cos(q.heading)).multiplyScalar(25);
+        if (crash && s.drift.score.pending > 150) { crash = false; s.car.impact = 9; }
+      };
+    }, [metres, degrees, crash]);
+    await Promise.all([drift(a, 0.6, 20, true), drift(b, 0.6, 35, false)]);
+    await a.getByText('Lost. Hit something').waitFor();
+    await a.screenshot({ path: `${out}/drift-lost.png` });
+    await b.locator('.drift .chain i', { hasText: /×[2-5]/ }).waitFor();
+    await b.screenshot({ path: `${out}/drift.png` });
+    // Each sees the other's points.
+    for (const [p, other] of [[a, 'Bo'], [b, 'Ana']]) await p.locator('.board li', { hasText: new RegExp(`^${other}[1-9][\\d,]*$`) }).waitFor();
+    await a.locator('.board li').first().filter({ hasText: 'Bo' }).waitFor();
+    await b.getByText(/^Run 1: [\d,]+ points$/).waitFor({ timeout: 60_000 });
+    const r = await results(a, b);
+    const same = await b.locator('.results .times').allTextContents();
+    assert.deepEqual(await a.locator('.results .times').allTextContents(), same);
+    await a.screenshot({ path: `${out}/drift-results.png` });
+    assert.deepEqual(r.names, ['Bo', 'Ana']);
+    const [first, second] = r.times.map((t) => Number(t.replace(/,/g, '')));
+    assert.ok(first > second && second > 0, r.times.join(' '));
+    assert.deepEqual(await Promise.all([a, b].map((p) => p.evaluate(() => window.laps))), [0, 0], 'no lap time leaves a drift event');
+    assert.equal(await a.getByText('Best laps on this track').count(), 0);
+    console.log('drift: the best run wins', r.times.join(', '));
   },
   async qualifying() {
     const [a, b] = await lobby('Laps');

@@ -8,6 +8,7 @@ import type { TouchMode } from '../game/touch.ts';
 import { Account, Leaderboard } from './account.tsx';
 import type { App } from './app.ts';
 import { Controllers } from './controllers.tsx';
+import { DriftGuide, RunTimes } from './drift.tsx';
 import { Outline } from './outline.tsx';
 
 type P = { app: App };
@@ -84,7 +85,8 @@ function Home({ app }: P) {
       <h2>Practice alone</h2>
       <TrackRow app={app} choice={app.saved.track} onPick={() => app.open('tracks')} />
       <Times app={app} track={app.saved.track} />
-      <button class="wide" onClick={() => void app.practice()}>Drive</button>
+      <div class="pair"><button onClick={() => void app.practice(false)}>Drive</button><button onClick={() => void app.practice(true)}>Drift</button></div>
+      <DriftGuide />
     </div>
   </>;
 }
@@ -104,6 +106,7 @@ const RACES: [Mode, string, string][] = [
   ['laps', 'Laps', 'Everyone starts together. The first to finish the laps wins.'],
   ['endurance', 'Endurance', 'Whoever goes furthest before time runs out wins. When it does, everyone finishes the lap they are on. Needs a circuit.'],
   ['rally', 'Rally stage', `One run from start to finish against the clock. Drivers set off ${RALLY_GAP} seconds apart and cannot touch each other. On a circuit the stage is one lap.`],
+  ['drift', 'Drift', 'Points for sliding, not for speed. Your best run counts and the highest score wins. Everyone drives at once and cannot touch each other. A run is one lap, or the whole stage on an open road.'],
 ];
 const TIMES = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440];
 const duration = (m: number) => [m >= 60 && `${Math.floor(m / 60)} h`, m % 60 && `${m % 60} min`].filter(Boolean).join(' ');
@@ -136,20 +139,22 @@ function Lobby({ app }: P) {
     <h2>Race</h2>
     <TrackRow app={app} choice={l.settings.track} onPick={host ? () => app.open('tracks') : undefined} />
     <Times app={app} track={l.settings.track} />
-    {host ? <div class="row" role="group" aria-label="Race type">{RACES.map(([m, name]) => <button key={m} aria-pressed={m === mode} onClick={() => app.setLobby({ mode: m })}>{name}</button>)}</div> : <b>{race[1]}</b>}
+    {host ? <div class="pair" role="group" aria-label="Race type">{RACES.map(([m, name]) => <button key={m} aria-pressed={m === mode} onClick={() => app.setLobby({ mode: m })}>{name}</button>)}</div> : <b>{race[1]}</b>}
     <p class="hint">{race[2]}</p>
+    {mode === 'drift' && <DriftGuide />}
     <div class="options">
+      {mode === 'drift' && <><span>Runs</span><Stepper host={host} value={String(laps)} names={['Fewer runs', 'More runs']} less={laps > 1 ? laps - 1 : undefined} more={laps < 99 ? laps + 1 : undefined} set={(laps) => app.setLobby({ laps })} /></>}
       {mode === 'laps' && <><span>Laps</span><Stepper host={host} value={String(laps)} names={['Fewer laps', 'More laps']} less={laps > 1 ? laps - 1 : undefined} more={laps < 99 ? laps + 1 : undefined} set={(laps) => app.setLobby({ laps })} /></>}
       {mode === 'endurance' && <><span>Length</span><Stepper host={host} value={duration(minutes)} names={['Shorter race', 'Longer race']} less={TIMES.findLast((t) => t < minutes)} more={TIMES.find((t) => t > minutes)} set={(minutes) => app.setLobby({ minutes })} /></>}
-      {mode !== 'rally' && <><span>Qualifying</span><Stepper host={host} value={qualifying ? `${qualifying} ${qualifying === 1 ? 'lap' : 'laps'}` : 'Off'} names={['Fewer qualifying laps', 'More qualifying laps']} less={qualifying > 0 ? qualifying - 1 : undefined} more={qualifying < MAX_QUALIFYING ? qualifying + 1 : undefined} set={(qualifying) => app.setLobby({ qualifying })} /></>}
-      {mode !== 'rally' && <><span>Car contact</span>
+      {mode !== 'rally' && mode !== 'drift' && <><span>Qualifying</span><Stepper host={host} value={qualifying ? `${qualifying} ${qualifying === 1 ? 'lap' : 'laps'}` : 'Off'} names={['Fewer qualifying laps', 'More qualifying laps']} less={qualifying > 0 ? qualifying - 1 : undefined} more={qualifying < MAX_QUALIFYING ? qualifying + 1 : undefined} set={(qualifying) => app.setLobby({ qualifying })} /></>}
+      {mode !== 'rally' && mode !== 'drift' && <><span>Car contact</span>
       {host ? <button class="switch" role="switch" aria-checked={l.settings.collisions} onClick={() => app.setLobby({ collisions: !l.settings.collisions })}>{l.settings.collisions ? 'On' : 'Off'}</button> : <b>{l.settings.collisions ? 'On' : 'Off'}</b>}</>}
-      <span>Track limits</span>
-      {host ? <button class="switch" role="switch" aria-label="Track limits" aria-checked={limits} onClick={() => app.setLobby({ limits: !limits })}>{limits ? 'On' : 'Off'}</button> : <b>{limits ? 'On' : 'Off'}</b>}
+      {mode !== 'drift' && <><span>Track limits</span>
+      {host ? <button class="switch" role="switch" aria-label="Track limits" aria-checked={limits} onClick={() => app.setLobby({ limits: !limits })}>{limits ? 'On' : 'Off'}</button> : <b>{limits ? 'On' : 'Off'}</b>}</>}
     </div>
     {sync.uploading && <p class="hint">Sending your mod to the lobby</p>}
     {l.phase === 'race' ? <p class="hint">A race is under way. You can join the next one.</p> : host
-      ? <button class="primary wide" disabled={waiting > 0 || !sync.ready} onClick={() => app.net!.send({ t: 'start' })}>{waiting ? `Waiting for ${waiting} driver${waiting > 1 ? 's' : ''}` : qualifying && mode !== 'rally' ? 'Start qualifying' : 'Start race'}</button>
+      ? <button class="primary wide" disabled={waiting > 0 || !sync.ready} onClick={() => app.net!.send({ t: 'start' })}>{waiting ? `Waiting for ${waiting} driver${waiting > 1 ? 's' : ''}` : qualifying && mode !== 'rally' && mode !== 'drift' ? 'Start qualifying' : 'Start race'}</button>
       : <button class={`wide ${me?.ready ? '' : 'primary'}`} disabled={!sync.ready} onClick={() => app.net!.send({ t: 'ready', ready: !me?.ready })}>{!sync.ready ? `Getting mods ${Math.round(sync.progress * 100)}%` : me?.ready ? 'Not ready after all' : 'Ready'}</button>}
     <button class="link" onClick={() => app.leaveLobby()}>Leave lobby</button>
   </>;
@@ -173,17 +178,17 @@ function Grid({ app }: P) {
 }
 
 function Results({ app }: P) {
-  const l = app.lobby!, best = Math.min(...l.results.map((r) => r.bestLap ?? Infinity)), first = l.results[0]?.time, long = l.settings.mode === 'endurance', most = l.results[0]?.laps ?? 0;
+  const l = app.lobby!, best = Math.min(...l.results.map((r) => r.bestLap ?? Infinity)), first = l.results[0]?.time, long = l.settings.mode === 'endurance', drift = l.settings.mode === 'drift', most = l.results[0]?.laps ?? 0;
   const laps = (n: number) => `${n} ${n === 1 ? 'lap' : 'laps'}`;
   const outcome = (r: Result, i: number) => (long && i && r.laps < most ? `−${laps(most - r.laps)}` : r.time === null ? 'Not finished' : i && first ? `+${(r.time - first).toFixed(3)}` : long ? laps(r.laps) : clock(r.time));
   return <>
     <h2>Results <span>{l.settings.track.name}</span></h2>
     <ol class="results">{l.results.map((r, i) => <li key={r.id} class={r.id === app.net?.id ? 'me' : ''}>
       <i>{i + 1}</i><div><b>{r.name}</b><span>{r.car}</span></div>
-      <div class="times"><b>{outcome(r, i)}</b>{r.time !== null && r.penalty > 0 && <span>Includes +{r.penalty} s penalty</span>}<span class={r.bestLap === best ? 'fastest' : ''}>{r.bestLap === null ? 'No valid lap' : `Best ${clock(r.bestLap)}`}</span></div>
+      {drift ? <RunTimes runs={r.runs ?? []} /> : <div class="times"><b>{outcome(r, i)}</b>{r.time !== null && r.penalty > 0 && <span>Includes +{r.penalty} s penalty</span>}<span class={r.bestLap === best ? 'fastest' : ''}>{r.bestLap === null ? 'No valid lap' : `Best ${clock(r.bestLap)}`}</span></div>}
     </li>)}</ol>
     {app.isHost ? <button class="primary wide" onClick={() => app.net!.send({ t: 'back' })}>Back to lobby</button> : <p class="hint">Waiting for the host to open the next race</p>}
-    <Times app={app} track={l.settings.track} />
+    {!drift && <Times app={app} track={l.settings.track} />}
     <button class="link" onClick={() => app.leaveLobby()}>Leave lobby</button>
   </>;
 }

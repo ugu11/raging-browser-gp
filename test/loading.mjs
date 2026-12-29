@@ -1,12 +1,14 @@
 // Mods stored uncompressed are compressed from the admin page, and the chosen track is there before anyone presses Drive.
 // Run `npm run build` first. Same environment variables as e2e.mjs.
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+import { gzipSync } from 'node:zlib';
+import { Pack } from '../src/ac/pack.ts';
 import { buildBuiltinCar, buildBuiltinTrack } from '../src/builtin.ts';
 
 const PORT = Number(process.env.E2E_PORT ?? 8095), GAME = `http://localhost:${PORT}`, data = mkdtempSync(join(tmpdir(), 'rbgp-')), dir = join(data, 'catalog'), PASSWORD = 'only for this test';
@@ -63,6 +65,21 @@ try {
   await p.waitForFunction(() => app.session);
   assert.deepEqual(asked, []);
   console.log('driven from the compressed mods, and not fetched again');
+
+  // Real mods are hundreds of MB. Small ones hide a download that is held up by the menu drawing its car.
+  const { files: _, ...about } = buildBuiltinTrack().manifest, token = await a.evaluate(() => sessionStorage.getItem('rbgp-admin'));
+  for (const how of ['loose', 'compressed']) {
+    const big = Buffer.from(await Pack.build(about, [{ path: 'noise', data: new Uint8Array(randomBytes(60e6)) }]).blob.arrayBuffer()), key = createHash('sha256').update(big).digest('hex');
+    const res = await fetch(`${GAME}/api/admin/catalog/${key}`, { method: 'PUT', headers: { authorization: `Bearer ${token}` }, body: how === 'loose' ? big : gzipSync(big, { level: 1 }) });
+    assert.ok(res.ok, await res.text());
+    const q = await page('/?debug');
+    await q.evaluate((key) => localStorage.setItem('rbgp', JSON.stringify({ quality: 'low', volume: 0, track: { key, layout: '', name: 'Big Ring' } })), key);
+    await q.reload();
+    const start = Date.now();
+    while (!(await kept(q)).includes(key)) { assert.ok(Date.now() - start < 20_000, `60 MB ${how} takes too long`); await q.waitForTimeout(200); }
+    console.log(`60 MB ${how} is there ${Date.now() - start} ms after opening the game`);
+    await q.context().close();
+  }
 
   // Old ones go, except the last five of each kind.
   const left = await p.evaluate(async () => {

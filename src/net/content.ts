@@ -84,7 +84,7 @@ export class ContentSync {
         continue;
       }
       if (!res.ok) throw new Error((await res.text()) || `Download failed (${res.status})`);
-      const blob = await fetchDirect(res.status === 200 ? await res.text() : undefined, () => fetch(url, { headers: this.headers(), signal }), key, (f) => { job.value = f; this.report(); }, signal);
+      const blob = await fetchDirect(res.status === 200 ? await res.text() : undefined, url, this.headers(), key, (f) => { job.value = f; this.report(); }, signal);
       await library.add(await Pack.open(blob), key, true);
       this.have.add(key);
       this.confirmed.add(key);

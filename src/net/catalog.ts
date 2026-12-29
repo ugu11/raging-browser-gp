@@ -32,7 +32,7 @@ export function fetchPack(key: string, progress: (f: number) => void): Promise<P
     const run = async () => {
       const tell = (f: number) => watch.forEach((w) => w(f));
       const { url } = await fetch(`${apiBase}/api/catalog-link/${key}`).then((r) => (r.ok ? r.json() : {}), () => ({})) as { url?: string };
-      const blob = await fetchDirect(url, () => fetch(`${apiBase}/api/catalog/${key}`), key, tell);
+      const blob = await fetchDirect(url, `${apiBase}/api/catalog/${key}`, {}, key, tell);
       const pack = await Pack.open(blob);
       await library.add(pack, key, true);
       return pack;

@@ -10,7 +10,7 @@ import { CLASSES, classOf, type CarClass } from './ac/class.ts';
 import { ASPIRATIONS, engineCode, engineName, ENGINES, type EngineSpecs } from './ac/engine.ts';
 import { importMods } from './ac/import.ts';
 import type { Pack } from './ac/pack.ts';
-import { hashBlob } from './library.ts';
+import { hashBlob } from './hash.ts';
 import { compress, fetchDirect, sendFile } from './net/download.ts';
 import { apiBase } from './net/server.ts';
 import { Outline, outlineOf } from './ui/outline.tsx';
@@ -71,7 +71,7 @@ function Admin() {
       const name = `${effectiveManifest(i).name} (${n + 1} of ${loose.length})`;
       try {
         const { url } = await fetch(`${apiBase}/api/catalog-link/${i.key}`, { headers }).then((r) => r.json()) as { url?: string };
-        const blob = await fetchDirect(url, () => fetch(`${apiBase}/api/catalog/${i.key}`, { headers }), i.key, (f) => setBusy({ text: `Fetching ${name} ${Math.round(f * 100)}%`, f }));
+        const blob = await fetchDirect(url, `${apiBase}/api/catalog/${i.key}`, headers, i.key, (f) => setBusy({ text: `Fetching ${name} ${Math.round(f * 100)}%`, f }));
         const item = await send(i.key, name, blob);
         put(item);
         before += item.size; after += downloadSize(item);
